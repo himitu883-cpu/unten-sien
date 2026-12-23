@@ -52,13 +52,14 @@ const SETTEI = {
   // 定刻の何秒前に始めるか
   yokokuByo: 120,      // 「次は、○○」 本家は約100〜134秒前【確認】
   hyojiSaki: 4,        // 手順の名前は声の何秒前に出るか 【確認】4秒
-  shupatsuByo: 50,     // 「出発時刻、確認」 【推測】文言は本家にあるとの指摘による。時点と画面の配置は不明
+  shupatsuByo: 50,     // 「出発確認！」 画面と言葉は指定による。鳴らす時点は独自
   // 連呼
-  shupatsuKai: 3, shupatsuKankaku: 2.5, // 【推測】
+  shupatsuKai: 2, shupatsuKankaku: 2.6, // 「ピンポン、出発確認！」を1回と数える
   sokudoKai: 3, sokudoKankaku: 2,   // 【確認】動画1
   sokudoByo: 7, sokudoLampByo: 3.5, // 【確認】7秒表示し、後半にランプ全点灯
   // 入り切り
-  shupatsuChime: true, // 「出発時刻、確認」の前の2音。本家では「停車」の前に鳴る音【確認】
+  shupatsuChime: true, // 「出発確認！」の前の「ピンポン」
+  denrei: true,        // 黄色いボタンを押したときの電鈴
   sokudoChime: true,   // 「速度確認」の前の警告チャイム。動画1では確認できず、希望により追加した独自の音
   sokudo: true,        // 定刻を過ぎても終わらないとき「速度確認」を出す(この使い方は独自)
   sokudoOkure: 60,     // それを定刻の何秒後に出すか
@@ -75,7 +76,7 @@ const SETTEI = {
 
 const KOTOBA = {
   yokoku:  x => `次は、${x}`,           // 本家は「次は、○○、停車」。朝の支度では意味が通らないため「停車」を外した
-  shupatsu: '出発時刻、確認',           // 今の手順を終えて、次へ移る時刻が近い
+  shupatsu: '出発確認！',               // 今の手順を終えて、次へ移る時刻が近い
   sokudo:  '速度確認',                  // 【確認】動画1
   // ここから下は、本家にない独自の言葉
   tochaku: x => `${x}、時刻です`,
@@ -87,7 +88,7 @@ const KOTOBA = {
 
 // チャイム [周波数, 開始秒, 長さ]。音の並び方は動画2で【確認】、音の高さは【推測】
 const CHIME = {
-  panpon:  [[1047, 0, .26], [880, .24, .4]],                                  // 高め→やや低め
+  pinpon:  [[1319, 0, .4], [1047, .34, .6]],                                  // ピンポン。高め→低め
   shirase: [[1047, 0, .18], [1319, .14, .18], [1568, .28, .18], [2093, .42, .5]], // 明るい数音
   keikoku: [[1960, 0, .1, 'square'], [1960, .17, .1, 'square'], [1960, .34, .16, 'square']], // ピピピ(独自)
 };
@@ -130,7 +131,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
 #ty span{font-weight:700;font-size:min(19cqw,calc(56cqw/var(--n,2)));letter-spacing:.08em;margin-right:-.08em}
 #ty.sk span{font-weight:800;transform:skewX(-14deg)}
 #nx{background:#fbfcfc}#nx.none{background:#9ba1a3}#nx span{font-weight:500;font-size:min(14cqw,calc(60cqw/var(--n,3)))}
-#sH section:first-child{background:#fff;animation:inv var(--tm) steps(1) infinite;flex-direction:column;padding-top:4cqw}#sH section:first-child span{font-weight:700;font-size:14cqw}#sH #hT{font:500 17cqw/1.05 var(--num)}
+#sH section:first-child{background:#fff;animation:inv var(--tm) steps(1) infinite;flex-direction:column;padding-top:4cqw}#sH section:first-child span{font-weight:700;font-size:12cqw}#sH #hN{font-size:min(14cqw,calc(62cqw/var(--n,4)))}#sH #hT{font:500 17cqw/1.05 var(--num)}
 @keyframes inv{0%{background:#fff;color:#111}50%{background:var(--navy);color:#fff6c8}}
 .m-c #sC,.m-w #sW{display:grid}
 #sC section{background:var(--yel);color:var(--navy);animation:spd var(--tm) steps(1) infinite}#sC span{font-weight:700;font-size:22cqw}
@@ -159,7 +160,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
   <div class="lamps" id="lamps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b></div>
   <div class="lcd m-n" id="lcd">
     <div id="sN"><section id="ty" aria-label="種別"><small class="no"></small><span id="type"></span></section><section class="car"><span class="ry"></span></section><section id="nx" aria-label="次の手順"><span id="nextn"></span></section></div>
-    <div id="sH"><section><small class="no"></small><span>出発時刻</span><span id="hT"></span><span>確認</span></section><section class="car"><span class="ry"></span></section></div>
+    <div id="sH"><section><small class="no"></small><span id="hN"></span><span id="hT"></span><span>出発確認！</span></section><section class="car"><span class="ry"></span></section></div>
     <div id="sC"><section><span>速度確認</span></section></div>
     <div id="sW"><section><span id="wtx"></span></section></div>
   </div>
@@ -332,7 +333,10 @@ function pickVoice(g) { // { v: 声, p: 高さ, sub: 代わりの声か }
 }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 let koeTmp = null; // 試聴のあいだだけの指定
+let unlocked = false;
 function wakeAudio() {
+  // iPhoneは、押した瞬間に一度話させておかないと、あとの読み上げが許されないことがある
+  if (synth && !unlocked) { unlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; synth.speak(u); } catch (e) {} }
   try { if (navigator.audioSession) navigator.audioSession.type = SETTEI.otoShurui; } catch (e) {}
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch (e) {}
 }
@@ -345,6 +349,25 @@ function ring(k) {
   }
 }
 const ringLen = k => k && CHIME[k] ? Math.max(...CHIME[k].map(x => x[1] + x[2])) : 0;
+// 電鈴。鐘を1秒に22回たたく音を計算で作る
+let bell = null;
+function denrei() {
+  if (!SETTEI.denrei || !ac) return 0;
+  const go = () => {
+    if (!bell) {
+      const sr = ac.sampleRate, len = Math.floor(sr * 1.5), d = (bell = ac.createBuffer(1, len, sr)).getChannelData(0);
+      const P = [[1870, .5, .16], [2760, .38, .11], [4130, .24, .07], [5480, .12, .04]], amp = P.map(() => 0), step = Math.floor(sr / 22), dec = P.map(p => Math.exp(-1 / (sr * p[2])));
+      for (let i = 0; i < len; i++) {
+        if (i % step === 0 && i < sr * 1.05) P.forEach((p, k) => { amp[k] = Math.min(1, amp[k] * .5 + .7 + .1 * ((i / step) % 2)); });
+        let v = 0; for (let k = 0; k < 4; k++) { v += Math.sin(2 * Math.PI * P[k][0] * i / sr) * P[k][1] * amp[k]; amp[k] *= dec[k]; }
+        d[i] = v * .42 * Math.min(1, i / 60) * Math.min(1, (len - i) / 400);
+      }
+    }
+    const n = ac.createBufferSource(); n.buffer = bell; n.connect(ac.destination); n.start();
+  };
+  if (ac.state === 'running') go(); else ac.resume().then(go).catch(() => {});
+  return 1.25;
+}
 function utter(text) {
   $('say').textContent = text;
   if (!synth) return;
@@ -357,11 +380,11 @@ function utter(text) {
 }
 function hush() { seq.forEach(clearTimeout); seq = []; busy = 0; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
 // 言葉の列を、始まりから始まりまで kankaku 秒で並べて言う
-function play(words, kankaku = 2, oto = null, okure = 0) {
+function play(words, kankaku = 2, oto = null, okure = 0, maikai = false) { // maikai: 毎回、言葉の前に音を鳴らす
   let t0 = Date.now();
   if (SETTEI.kasanari === 'junban' && busy > t0) t0 = busy; else hush();
   const at = (s, f) => seq.push(setTimeout(f, t0 - Date.now() + s * 1000));
-  if (oto && CHIME[oto]) at(okure, () => ring(oto));
+  if (oto && CHIME[oto]) words.forEach((w, i) => { if (!i || maikai) at(okure + i * kankaku, () => ring(oto)); });
   const st = okure + (oto ? ringLen(oto) + .05 : .12);
   words.forEach((w, i) => at(st + i * kankaku, () => utter(w)));
   busy = t0 + (st + (words.length - 1) * kankaku + .6 + words[words.length - 1].length * .17) * 1000;
@@ -369,7 +392,7 @@ function play(words, kankaku = 2, oto = null, okure = 0) {
 const rep = (w, n) => Array(Math.max(1, n)).fill(w);
 const G = { // 案内ごとの鳴らし方
   yokoku:  x => play([KOTOBA.yokoku(x)]),
-  shupatsu: () => play(rep(KOTOBA.shupatsu, SETTEI.shupatsuKai), SETTEI.shupatsuKankaku, SETTEI.shupatsuChime ? 'panpon' : null),
+  shupatsu: () => play(rep(KOTOBA.shupatsu, SETTEI.shupatsuKai), SETTEI.shupatsuKankaku, SETTEI.shupatsuChime ? 'pinpon' : null, 0, true),
   sokudo:  () => play(rep(KOTOBA.sokudo, SETTEI.sokudoKai), SETTEI.sokudoKankaku, SETTEI.sokudoChime ? 'keikoku' : null, SETTEI.sokudoChime ? 0 : .8),
   chui:    c => play(rep(c.yomi || c.koto, c.kai || 3), c.kankaku || 2, c.oto),
 };
@@ -400,6 +423,7 @@ const yokokuAt = (P, i) => Math.max(P.T[i] - SETTEI.yokokuByo * 1000, i ? P.T[i 
 
 function begin(trial) {
   wakeAudio();
+  const zz = denrei();
   const p = plan(key), S = SETTEI;
   sim = trial ? { r: Date.now(), v: p.T[0] - 8000, fast: false } : null;
   const n = now();
@@ -423,7 +447,7 @@ function begin(trial) {
   try { history.pushState({ unten: 1 }, ''); } catch (e) {}
   const w = [KOTOBA.hajime(SHUBETSU[key].name, cars(p))];
   if (cur >= 0) w.push(KOTOBA.genzai(yomi(cur)));
-  play([w.join('。')]);
+  play([w.join('。')], 2, null, zz);
   wake(); draw();
 }
 const show = (m, i, end, x) => { R.scr = { m, i, end, x, s: now() }; R.scrEnd = end; };
@@ -458,6 +482,7 @@ const clearFor = () => { if (R.scr && R.scr.i <= R.cur) { R.scr = null; R.scrEnd
 function tap() {
   if (!R) return;
   wakeAudio();
+  const zz = denrei();
   if (R.done) { toStart(); return; }
   const n = now(), nx = R.cur + 1;
   R.prev = { cur: R.cur, run: R.run, log: [...R.log], diff: R.diff };
@@ -467,20 +492,20 @@ function tap() {
     if (pen.length) {
       pen.forEach(e => { e.f = e.v = true; }); R.prev = null;
       show('w', last(), n + (pen.length * 2.4 + 2) * 1000, pen.map(e => e.x.mei || e.x.koto).join('\n'));
-      play(pen.map(e => e.x.yomi || e.x.koto), 2.4, 'shirase'); draw(); return;
+      play(pen.map(e => e.x.yomi || e.x.koto), 2.4, 'shirase', zz); draw(); return;
     }
     R.cur = last(); R.run = false;
     const d = n - R.T[last()]; R.log[last()] = R.diff = d;
-    finish(true, d); return;
+    finish(true, d, zz); return;
   }
   const d = n - R.T[nx]; R.log[R.cur] = R.diff = d;      // 終わらせる定刻は「次の手順の時刻」
-  if (d >= 0) { R.cur = nx; clearFor(); if (d >= 1000) play([KOTOBA.okure(spanSay(d))]); }
+  if (d >= 0) { R.cur = nx; clearFor(); if (d >= 1000) play([KOTOBA.okure(spanSay(d))], 2, null, zz); }
   else R.run = true;                                     // 進行中の連呼はそのまま続ける
   draw();
 }
-function finish(voiceOn, d) {
+function finish(voiceOn, d, zz = 0) {
   R.done = true; R.prev = null; R.scr = null; R.scrEnd = 0;
-  if (voiceOn) play([...(d >= 1000 ? [KOTOBA.okure(spanSay(d))] : []), KOTOBA.shuryo], 2.2);
+  if (voiceOn) play([...(d >= 1000 ? [KOTOBA.okure(spanSay(d))] : []), KOTOBA.shuryo], 2.2, null, zz);
   else { hush(); $('say').textContent = '出発が押されないまま10分過ぎたので、終わりました。'; }
   unlock(); draw();
 }
@@ -506,7 +531,7 @@ function draw() {
   set('type', S.name); $('ty').className = S.shatai ? 'sk' : ''; $('ty').style.cssText = `background:${S.chi};color:${S.ji};--n:${Math.max(2, S.name.length)}`;
   const b = !done && !atEnd && (!R || P.st[nx].yokoku === false || n >= yokokuAt(P, nx) - SETTEI.hyojiSaki * 1000);
   const nm = b ? P.st[nx].name : ''; set('nextn', nm); $('nx').className = nm ? '' : 'none'; $('nx').style.setProperty('--n', Math.max(3, nm.length));
-  if (m === 'h') set('hT', P.st[sc.i].time);
+  if (m === 'h') { const a = P.st[Math.max(0, sc.i - 1)].name; set('hN', a); $('hN').style.setProperty('--n', a.length); set('hT', P.st[sc.i].time); } // これから離れる手順と、その出発時刻
   if (m === 'w') { set('wtx', sc.x); $('wtx').style.setProperty('--l', sc.x.split('\n').length); }
   const lit = m === 'c' ? (n - sc.s >= SETTEI.sokudoLampByo * 1000 ? [0,1,2,3,4,5,6] : []) : m === 'h' ? [1, 2] : [];
   lampEls.forEach((e, i) => e.className = lit.includes(i) ? 'on' : ''); gps.className = R && !done ? 'on' : '';
@@ -601,7 +626,7 @@ document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.close
 $('bTest').onclick = () => {
   wakeAudio();
   const P = R || plan(key), i = Math.min(1, P.st.length - 1), x = P.st[i].yomi || P.st[i].name;
-  const L = [['次は、' + x, () => G.yokoku(x)], ['出発時刻、確認', G.shupatsu], ['速度確認', G.sokudo], ...Object.values(CHUI).map(c => [c.koto, () => G.chui(c)])];
+  const L = [['次は、' + x, () => G.yokoku(x)], ['ピンポン・出発確認！', G.shupatsu], ['電鈴', denrei], ['速度確認', G.sokudo], ...Object.values(CHUI).map(c => [c.koto, () => G.chui(c)])];
   $('testB').replaceChildren(...L.map(([t, f]) => { const b = document.createElement('button'); b.className = 'q'; b.textContent = t; b.onclick = () => { wakeAudio(); f(); }; return b; }));
   set('testN', synth ? '' : 'この環境では読み上げが使えません。');
   $('dTest').showModal();

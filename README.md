@@ -39,7 +39,7 @@
 平日と同じ -60分
 
 [設定]
-shupatsuKai = 2
+shupatsuKai = 1
 shuryo = 出発、進行
 ```
 
@@ -55,7 +55,7 @@ shuryo = 出発、進行
 | 付け足し | 意味 |
 |---|---|
 | `\| 読み=せんがん` | 読み上げる文字。画面は名前のまま |
-| `\| 予告なし` | その時刻までの案内(「次は、○○」と「出発時刻、確認」)を鳴らさない |
+| `\| 予告なし` | その時刻までの案内(「次は、○○」と「出発確認！」)を鳴らさない |
 
 ### 注意の行
 
@@ -80,11 +80,12 @@ shuryo = 出発、進行
 |---|---|---|
 | `yokokuByo` | 「次は、○○」を定刻の何秒前に言うか | 120 |
 | `hyojiSaki` | 駅名をその声の何秒前に出すか | 4 |
-| `shupatsuByo` | 「出発時刻、確認」を何秒前に言うか(0で言わない) | 50 |
-| `shupatsuKai` / `shupatsuKankaku` | 「出発時刻、確認」の回数 / 間隔の秒 | 3 / 2.5 |
+| `shupatsuByo` | 「出発確認！」を何秒前に言うか(0で言わない) | 50 |
+| `shupatsuKai` / `shupatsuKankaku` | 「ピンポン、出発確認！」の回数 / 間隔の秒 | 2 / 2.6 |
 | `sokudoKai` / `sokudoKankaku` | 「速度確認」の回数 / 間隔の秒 | 3 / 2 |
 | `sokudoByo` / `sokudoLampByo` | 速度確認の表示の秒 / ランプがつくまでの秒 | 7 / 3.5 |
-| `shupatsuChime` | 「出発時刻、確認」の前のチャイム(`true` / `false`) | true |
+| `shupatsuChime` | 「出発確認！」の前の「ピンポン」(`true` / `false`) | true |
+| `denrei` | 黄色いボタンを押したときの電鈴 | true |
 | `sokudoChime` | 「速度確認」の前の警告チャイム | true |
 | `sokudo` | 遅れたとき「速度確認」を出すか | true |
 | `sokudoOkure` | それを定刻の何秒後に出すか | 60 |
