@@ -36,21 +36,16 @@ const TEJUN = [
   { time: '8:15', name: '出発' },
 ];
 
-// 同じ手順のまま、時刻だけ何分かずらす
-const zurasu = (tejun, fun) => tejun.map(t => {
-  const [h, m] = t.time.split(':').map(Number), x = h * 60 + m + fun;
-  return { ...t, time: Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0') };
-});
-
-/* 種別。左の英字は、ショートカットのURLの末尾に付ける名前(例: …#hayaoki)
+/* 種別。tejun には上と同じ形の配列か、{ onaji: 'heijitsu', zure: 分 }(ほかの種別と同じ手順を何分かずらす)を書く
+   左の英字は、ショートカットのURLの末尾に付ける名前(例: …#hayaoki)
    ryosu: 両数。省略すると手順の数になる
    白地・黒字は「普通」(動画1)、黒地・橙の斜体は「快速」(2010年の写真)、
    黒地・青の斜体は「新快速」(2026年の写真)で【確認】。赤は【推測】 */
 const SHUBETSU = {
   heijitsu:   { name: '平日', ji: '#111111', chi: '#eef0f0', shatai: false, tejun: TEJUN },
-  kyujitsu:   { name: '休日', ji: '#f08a24', chi: '#0b0c0e', shatai: true,  tejun: TEJUN },
-  shukujitsu: { name: '祝日', ji: '#ff5a4d', chi: '#0b0c0e', shatai: true,  tejun: TEJUN },
-  hayaoki:    { name: '早起', ji: '#2f86ff', chi: '#0b0c0e', shatai: true,  tejun: zurasu(TEJUN, -60) },
+  kyujitsu:   { name: '休日', ji: '#f08a24', chi: '#0b0c0e', shatai: true,  tejun: { onaji: 'heijitsu', zure: 0 } },
+  shukujitsu: { name: '祝日', ji: '#ff5a4d', chi: '#0b0c0e', shatai: true,  tejun: { onaji: 'heijitsu', zure: 0 } },
+  hayaoki:    { name: '早起', ji: '#2f86ff', chi: '#0b0c0e', shatai: true,  tejun: { onaji: 'heijitsu', zure: -60 } },
 };
 
 const SETTEI = {
@@ -144,7 +139,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
 #sC section{background:var(--yel);color:var(--navy);animation:spd var(--tm) steps(1) infinite}#sC span{font-weight:700;font-size:22cqw}
 @keyframes spd{0%{background:var(--yel);color:var(--navy)}50%{background:var(--navy);color:var(--yel)}}
 #sR section{background:#fff;align-items:baseline;padding-top:7cqw}#sR b{font:500 46cqw/1 var(--num);letter-spacing:-.05em}#sR em{font-style:normal;font-weight:700;font-size:23cqw;line-height:1;margin-left:2cqw}
-#sW section{background:#fff;padding:2cqw}#sW span{white-space:normal;text-align:center;text-wrap:balance;font-weight:700;font-size:13cqw}
+#sW section{background:#fff;padding:2cqw}#sW span{white-space:pre-line;text-align:center;text-wrap:balance;font-weight:700;font-size:min(13cqw,calc(44cqw/var(--l,1)))}
 .info{background:#111416;border-radius:12px;padding:8px 12px}
 .info dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:baseline}
 .info dt{font-size:13px;color:#b9c6d2;white-space:nowrap}.info dd{margin:0;font-weight:700;overflow-wrap:anywhere;font-size:17px}
@@ -233,10 +228,10 @@ dialog button.q{background:#dbe0e3;color:var(--ink)}
 <dialog id="dTest"><h2>音声確認</h2><p id="testN"></p><div id="testB"></div><button data-close>閉じる</button></dialog>
 <dialog id="dMenu"><h2>時刻と手順</h2>
   <label for="edType">種別</label><select id="edType"></select>
-  <p>1行にひとつ、「時刻 名前」の形で書きます。最後の行が出発です。</p>
+  <p>1行にひとつ「7:35 洗顔」の形で書きます。注意は「8:10 注意 コンロ」、最後の行は出発です。</p>
   <textarea id="edText" aria-label="時刻と手順" spellcheck="false"></textarea>
   <p id="err" role="alert"></p><p id="edNote"></p>
-  <button id="edSave">この端末に保存</button><button class="q" id="edReset">元の時刻に戻す</button><button class="q" data-close>閉じる</button></dialog>
+  <button id="edSave">この端末に保存</button><button class="q" id="edCopy">文章をコピー</button><button class="q" id="edReset">元の時刻に戻す</button><button class="q" data-close>閉じる</button></dialog>
 
 <script>
 {
@@ -249,7 +244,19 @@ const KEY = 'asa-unten-v1';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); return true; } catch (e) { return false; } };
-const steps = k => saved[k] || SHUBETSU[k].tejun;
+const rawSteps = k => saved[k] || SHUBETSU[k].tejun;
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const toTime = x => { x = (x + 1440) % 1440; return Math.floor(x / 60) + ':' + pad(x % 60); };
+function steps(k) {
+  const v = rawSteps(k); if (Array.isArray(v)) return v;
+  const b = rawSteps(v.onaji); return (Array.isArray(b) ? b : TEJUN).map(s => ({ ...s, time: toTime(toMin(s.time) + (v.zure || 0)) }));
+}
+const DEF = { ...SETTEI }, DEFW = KOTOBA.shuryo;
+function applySettei() {
+  Object.assign(SETTEI, DEF, saved._s || {}); KOTOBA.shuryo = saved._w || DEFW;
+  document.documentElement.style.setProperty('--tm', SETTEI.tenmetsuByo + 's');
+}
+applySettei();
 
 
 /* ---- 時計(試運転では、案内のない間だけ早送り) ---- */
@@ -343,7 +350,7 @@ const G = { // 案内ごとの鳴らし方
   teimoku: n => play([KOTOBA.teimoku(n), KOTOBA.teishadesu, KOTOBA.teimoku(n)], 2),
   ryosu:   n => play(rep(KOTOBA.ryosu(n), SETTEI.ryosuKai), SETTEI.ryosuKankaku),
   sokudo:  () => play(rep(KOTOBA.sokudo, SETTEI.sokudoKai), SETTEI.sokudoKankaku, SETTEI.sokudoChime ? 'keikoku' : null, SETTEI.sokudoChime ? 0 : .8),
-  chui:    c => play(rep(c.koto, c.kai || 3), c.kankaku || 2, c.oto),
+  chui:    c => play(rep(c.yomi || c.koto, c.kai || 3), c.kankaku || 2, c.oto),
 };
 
 /* ---- 画面を消さない ---- */
@@ -406,7 +413,7 @@ function tick() {
       if (e.f || n < e.t) continue;
       e.f = true;
       const i = e.i, T = R.T[i], fresh = n - e.t < (e.k === 'tochaku' ? 90000 : 8000); // 画面を閉じていた間の分は言わない
-      if (e.k === 'chui') { if (fresh) { show('w', i, n + ((e.x.kai || 3) * (e.x.kankaku || 2) + 2) * 1000, e.x.koto); G.chui(e.x); } continue; }
+      if (e.k === 'chui') { if (fresh) { e.v = true; show('w', i, n + ((e.x.kai || 3) * (e.x.kankaku || 2) + 2) * 1000, e.x.koto); G.chui(e.x); } continue; }
       if (R.cur >= i) continue;                          // もう始めている手順は案内しない
       if (e.k === 'tochaku') {
         if (R.run && R.cur + 1 === i) { R.cur = i; R.run = false; R.prev = null; }
@@ -436,6 +443,12 @@ function tap() {
   R.prev = { cur: R.cur, run: R.run, log: [...R.log], diff: R.diff };
   if (R.run && nx < last()) { R.cur = nx; R.run = false; clearFor(); $('say').textContent = ''; draw(); return; } // 早めに次を始める
   if (R.cur === last() || (R.run && nx === last())) {    // 出発
+    const pen = R.ev.filter(e => e.k === 'chui' && e.i >= last() - 1 && !e.v); // まだ言っていない注意は、出る前に必ず言う
+    if (pen.length) {
+      pen.forEach(e => { e.f = e.v = true; }); R.prev = null;
+      show('w', last(), n + (pen.length * 2.4 + 2) * 1000, pen.map(e => e.x.mei || e.x.koto).join('\n'));
+      play(pen.map(e => e.x.yomi || e.x.koto), 2.4, 'shirase'); draw(); return;
+    }
     R.cur = last(); R.run = false;
     const d = n - R.T[last()]; R.log[last()] = R.diff = d;
     finish(true, d); return;
@@ -460,7 +473,6 @@ function toStart() {
 const set = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
 const all = (q, t) => document.querySelectorAll(q).forEach(e => { if (e.textContent !== t) e.textContent = t; });
 const lampEls = [...document.querySelectorAll('#lamps i')], gps = document.querySelector('#lamps b');
-document.documentElement.style.setProperty('--tm', SETTEI.tenmetsuByo + 's');
 let lineKey = '';
 function draw() {
   const n = now(), D = new Date(n), S = SHUBETSU[key], P = R || plan(key), L = P.st.length - 1;
@@ -474,7 +486,7 @@ function draw() {
   set('type', S.name); $('ty').className = S.shatai ? 'sk' : ''; $('ty').style.cssText = `background:${S.chi};color:${S.ji};--n:${Math.max(2, S.name.length)}`;
   const b = !done && !atEnd && (!R || P.st[nx].yokoku === false || n >= yokokuAt(P, nx) - SETTEI.hyojiSaki * 1000);
   const nm = b ? P.st[nx].name : ''; set('nextn', nm); $('nx').className = nm ? '' : 'none'; $('nx').style.setProperty('--n', Math.max(3, nm.length));
-  if (m === 'w') set('wtx', sc.x);
+  if (m === 'w') { set('wtx', sc.x); $('wtx').style.setProperty('--l', sc.x.split('\n').length); }
   const lit = m === 'c' ? (n - sc.s >= SETTEI.sokudoLampByo * 1000 ? [0,1,2,3,4,5,6] : []) : m === 't' || m === 'r' ? [1, 2] : [];
   lampEls.forEach((e, i) => e.className = lit.includes(i) ? 'on' : ''); gps.className = R && !done ? 'on' : '';
   // 下の情報欄
@@ -506,7 +518,7 @@ function draw() {
     set('diffv', d === null ? '―' : Math.abs(d) < 1000 ? '定刻' : span(d) + (d > 0 ? ' 遅れ' : ' 早い'));
     $('diff').className = 'diff' + (d === null ? '' : d >= 1000 ? ' late' : ' ok');
     const [t, s] = done ? ['はじめに戻る', '']
-      : atEnd || (run && nx === L) ? [P.st[L].name, run ? '定刻より早く出る' : '家を出るときにタップ']
+      : atEnd || (run && nx === L) ? [P.st[L].name, R.ev.some(e => e.k === 'chui' && e.i >= L - 1 && !e.v) ? '先に注意を言います' : run ? '定刻より早く出る' : '家を出るときにタップ']
       : run ? [P.st[nx].name + 'を始める', '定刻より早く始める'] : [P.st[cur].name + ' 完了', '終わったらタップ'];
     if ($('tap').dataset.k !== t + s) { $('tap').dataset.k = t + s; const e = document.createElement('small'); e.textContent = s; $('tap').replaceChildren(t, e); }
     $('undo').disabled = !R.prev; $('undo').style.opacity = R.prev ? 1 : .45;
@@ -559,27 +571,114 @@ $('bList').onclick = () => {
   }));
   $('dList').showModal();
 };
-const fill = () => { $('edText').value = steps($('edType').value).map(s => s.time + ' ' + s.name).join('\n'); set('err', ''); set('edNote', R ? '運転中の変更は、次に開始したときから効きます。' : ''); };
-const openEdit = () => { $('edType').value = key; fill(); $('dMenu').showModal(); };
-$('bMenu').onclick = openEdit;
+/* ---- 設定の文章(書き方は README.md) ---- */
+const HEAD = '朝の運転支援 設定 v1', ALL = '*';
+const idOf = nm => Object.keys(SHUBETSU).find(k => SHUBETSU[k].name === nm || k === nm);
+function writeSteps(k) {
+  const v = rawSteps(k);
+  if (!Array.isArray(v)) return SHUBETSU[v.onaji].name + 'と同じ' + (v.zure ? ` ${v.zure > 0 ? '+' : ''}${v.zure}分` : '');
+  const out = [];
+  for (const s of v) {
+    out.push(`${s.time} ${s.name}` + (s.yomi ? ` | 読み=${s.yomi}` : '') + (s.yokoku === false ? ' | 予告なし' : ''));
+    for (const c of s.chui || []) out.push(`${toTime(toMin(s.time) + Math.round((c.ato || 0) / 60))} 注意 ${c.mei || c.koto}` + (c.yomiMei ? ` | 読み=${c.yomiMei}` : '')
+      + (c.kai && c.kai !== 3 ? ` | 回数=${c.kai}` : '') + (c.kankaku && c.kankaku !== 2 ? ` | 間隔=${c.kankaku}` : '') + (c.mei && !c.oto ? ' | 音なし' : ''));
+  }
+  return out.join('\n');
+}
+function writeAll() {
+  return [HEAD, ...Object.keys(SHUBETSU).map(k => `\n[種別 ${SHUBETSU[k].name}]\n${writeSteps(k)}`),
+    '\n[設定]', ...Object.keys(DEF).map(k => `${k} = ${SETTEI[k]}`), `shuryo = ${KOTOBA.shuryo}`].join('\n');
+}
+function readSteps(lines, self) {
+  const bad = (l, m) => { throw new Error(`「${l}」${m}`); };
+  if (lines.length === 1) {
+    const m = lines[0].match(/^(\S+?)と同じ(?:\s*([+-]?\d+)分)?$/);
+    if (m) { const o = idOf(m[1]); if (!o || o === self) bad(lines[0], 'の種別が使えません。'); return { onaji: o, zure: +(m[2] || 0) }; }
+  }
+  const out = []; let p = -1;
+  for (const l of lines) {
+    const [main, ...opt] = l.split('|').map(x => x.trim());
+    const m = main.match(/^(\d{1,2}):(\d{2})\s*(注意\s+)?(.+)$/);
+    if (!m || +m[1] > 23 || +m[2] > 59) bad(l, 'が読めません。「7:35 洗顔」か「8:10 注意 コンロ」の形にしてください。');
+    const t = m[1] * 60 + +m[2], name = m[4].trim(), o = {};
+    for (const x of opt) {
+      const q = x.match(/^(読み|回数|間隔)\s*=\s*(.+)$/);
+      if (q) o[q[1]] = q[2].trim(); else if (/^(予告なし|音なし)$/.test(x)) o[x] = true; else if (x) bad(l, `の「${x}」がわかりません。`);
+    }
+    if (m[3]) {
+      if (!out.length) bad(l, 'は、最初の手順より後に書いてください。');
+      if (t < p) bad(l, 'の時刻が、前の行より早くなっています。');
+      const kai = +(o['回数'] || 3), kankaku = +(o['間隔'] || 2);
+      if (!(kai >= 1 && kai <= 10 && kankaku >= .5 && kankaku <= 30)) bad(l, 'の回数は1〜10、間隔は0.5〜30にしてください。');
+      const s = out[out.length - 1];
+      (s.chui = s.chui || []).push({ ato: (t - toMin(s.time)) * 60, mei: name, yomiMei: o['読み'], koto: name + ' 注意', yomi: (o['読み'] || name) + '、注意', kai, kankaku, oto: o['音なし'] ? null : 'shirase' });
+    } else {
+      if (t <= p) bad(l, 'の時刻が、前の行より後になっていません。');
+      out.push({ time: +m[1] + ':' + m[2], name, ...(o['読み'] ? { yomi: o['読み'] } : {}), ...(o['予告なし'] ? { yokoku: false } : {}) });
+    }
+    p = t;
+  }
+  if (out.length < 2) throw new Error('手順を2行以上書いてください。');
+  if (out[out.length - 1].chui) throw new Error('最後の行は出発にしてください。注意はその前に書きます。');
+  return out;
+}
+const CHOICE = { otoShurui: ['ambient', 'playback'], kasanari: ['uwagaki', 'junban'] };
+function readAll(text) {
+  const next = JSON.parse(JSON.stringify(saved)), sec = []; let cur = null;
+  for (const l of clean(text)) {
+    const h = l.match(/^\[(?:種別\s+(.+)|(設定))\]$/);
+    if (h) { cur = { nm: h[1], set: !!h[2], ls: [] }; sec.push(cur); } else if (cur) cur.ls.push(l);
+    else if (!/^朝の運転支援 設定/.test(l)) throw new Error(`「${l}」の前に [種別 平日] のような見出しが要ります。`);
+  }
+  if (!sec.length) throw new Error('[種別 平日] のような見出しが見つかりません。');
+  for (const c of sec) {
+    if (!c.set) { const k = idOf(c.nm); if (!k) throw new Error(`種別「${c.nm}」がありません。`); next[k] = readSteps(c.ls, k); continue; }
+    next._s = { ...(next._s || {}) };
+    for (const l of c.ls) {
+      const m = l.match(/^(\w+)\s*=\s*(.+)$/), k = m && m[1], v = m && m[2].trim();
+      if (k === 'shuryo') { next._w = v; continue; }
+      if (!m || !Object.hasOwn(DEF, k)) throw new Error(`設定「${l}」がわかりません。`);
+      const ty = typeof DEF[k], x = ty === 'boolean' ? { true: true, false: false }[v] : ty === 'number' ? (/^\d+(\.\d+)?$/.test(v) && +v <= 600 ? +v : undefined) : (CHOICE[k] || []).includes(v) ? v : undefined;
+      if (x === undefined || (/Kai$/.test(k) && !(x >= 1 && x <= 20)) || (k === 'tenmetsuByo' && x < .5)) throw new Error(`設定「${l}」の値が使えません。`);
+      next._s[k] = x;
+    }
+  }
+  for (const k in SHUBETSU) if (next[k] && next[k].onaji && !Array.isArray(next[next[k].onaji] || SHUBETSU[next[k].onaji].tejun)) throw new Error(`${SHUBETSU[k].name}が指す種別には、手順の行が要ります。`);
+  return next;
+}
+const clean = t => t.normalize('NFKC').replace(/^```.*$/gm, '').split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('#'));
+{ const o = document.createElement('option'); o.value = ALL; o.textContent = 'すべて(設定も)'; $('edType').append(o); }
+const fill = () => { const k = $('edType').value; $('edText').value = k === ALL ? writeAll() : writeSteps(k); set('err', ''); set('edNote', R ? '運転中の変更は、次に開始したときから効きます。' : ''); };
+$('bMenu').onclick = () => { $('edType').value = key; fill(); $('dMenu').showModal(); };
 $('edType').onchange = fill;
 $('edSave').onclick = () => {
-  const k = $('edType').value, old = steps(k), out = []; let p = -1;
-  const lines = $('edText').value.split('\n').map(x => x.trim()).filter(Boolean);
-  for (const l of lines) {
-    const m = l.normalize('NFKC').match(/^(\d{1,2}):(\d{2})\s*(.+)$/);
-    if (!m || +m[1] > 23 || +m[2] > 59) return set('err', `「${l}」が読めません。「7:35 洗顔」の形にしてください。`);
-    const t = m[1] * 60 + +m[2]; if (t <= p) return set('err', `「${l}」の時刻が、前の行より後になっていません。`); p = t;
-    const o = old.find(s => s.name === m[3]) || {};
-    out.push({ ...o, time: +m[1] + ':' + m[2], name: m[3] });
-  }
-  if (out.length < 2) return set('err', '2行以上書いてください。');
-  saved[k] = out; set('err', ''); set('edNote', store() ? '保存しました。' : 'この環境では保存できないため、閉じるまでの間だけ効きます。');
+  const k = $('edType').value, t = $('edText').value; let next;
+  try { // どの欄に貼っても、見出しがあれば全体の設定として読む
+    if (k === ALL || /^\s*\[(種別|設定)/m.test(t.normalize('NFKC'))) next = readAll(t);
+    else { next = readAll(`[種別 ${SHUBETSU[k].name}]\n${t}`); }
+  } catch (e) { set('edNote', ''); set('err', e.message); return; }
+  saved = next; applySettei(); set('err', '');
+  set('edNote', store() ? '保存しました。' : 'この環境では保存できないため、閉じるまでの間だけ効きます。');
   if (!R) choose(key);
 };
-$('edReset').onclick = () => { delete saved[$('edType').value]; store(); fill(); set('edNote', '元に戻しました。'); if (!R) choose(key); };
+$('edReset').onclick = () => { const k = $('edType').value; if (k === ALL) saved = {}; else delete saved[k]; store(); applySettei(); fill(); set('edNote', '元に戻しました。'); if (!R) choose(key); };
+$('edCopy').onclick = () => {
+  const ok = () => set('edNote', 'コピーしました。'), ng = () => { $('edText').select(); set('edNote', 'コピーできませんでした。選ばれた文字を長押ししてコピーしてください。'); };
+  try { navigator.clipboard.writeText($('edText').value).then(ok, ng); } catch (e) { ng(); }
+};
+/* 設定入りのリンク(…#settei=文章)。保存ボタンを押すまで何も変わらない */
+function fromLink() {
+  if (!location.hash.startsWith('#settei=')) return;
+  let t = ''; try { t = decodeURIComponent(location.hash.slice(8)); } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  $('edType').value = ALL; fill(); $('edText').value = t;
+  set('edNote', t ? 'リンクで届いた設定です。中身を見て、よければ保存を押してください。' : 'リンクの設定が読めませんでした。');
+  if (!$('dMenu').open) $('dMenu').showModal();
+}
+addEventListener('hashchange', fromLink);
 
 choose(firstKey());
+fromLink();
 setInterval(tick, 200);
 }
 </script>
