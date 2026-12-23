@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>朝の運転支援</title>
-<meta name="claude:search" content="朝の支度を列車の運転に見立て、手順を「駅」として声と画面で案内する日本語のページ。種別を選んで開始すると、次の手順の予告、出発時刻の確認、時刻の案内、定刻との差を知らせる。白と黄色の車載端末風の画面と7個のランプ。朝のルーティンタイマー、時刻表アラーム。">
+<meta name="claude:search" content="朝の支度を列車の運転に見立て、手順を「駅」として声と画面で案内する日本語のページ。種別を選んで開始すると、手順の案内、出発時刻の確認、時刻の案内、定刻との差を知らせる。白と黄色の車載端末風の画面と7個のランプ。朝のルーティンタイマー、時刻表アラーム。">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="朝の運転支援">
@@ -50,8 +50,6 @@ const SHUBETSU = {
 
 const SETTEI = {
   // 定刻の何秒前に始めるか
-  yokokuByo: 120,      // 「次は、○○」 本家は約100〜134秒前【確認】
-  hyojiSaki: 4,        // 手順の名前は声の何秒前に出るか 【確認】4秒
   shupatsuByo: 50,     // 「出発確認！」 画面と言葉は指定による。鳴らす時点は独自
   // 連呼
   kakuninKai: 3, kakuninKankaku: 1.1,
@@ -172,7 +170,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
 <div class="info" id="info">
   <div class="head"><span id="day"></span><time id="clock"></time></div>
   <dl><dt>現在の手順</dt><dd id="cur"></dd><dd id="left"></dd>
-  <dt>次の手順</dt><dd id="nxt"></dd><dd><time id="nxtt"></time></dd>
+  <dt>終える時刻</dt><dd id="nxt"></dd><dd></dd>
   <dt>現在地</dt><dd id="loc" class="w"></dd></dl>
   <div class="line" id="line"></div>
 </div>
@@ -424,7 +422,6 @@ const last = () => R.st.length - 1;
 const cars = P => SHUBETSU[key].ryosu || P.st.length;
 const span = ms => { const s = Math.round(Math.abs(ms) / 1000); return s < 60 ? s + '秒' : Math.floor(s / 60) + '分' + (s % 60 ? s % 60 + '秒' : ''); };
 const spanSay = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + '秒' : Math.floor(s / 60) + '分'; };
-const yokokuAt = (P, i) => Math.max(P.T[i] - SETTEI.yokokuByo * 1000, i ? P.T[i - 1] + 20000 : 0);
 
 function begin(trial) {
   wakeAudio();
@@ -438,7 +435,6 @@ function begin(trial) {
     const add = (k, at, x) => R.ev.push({ k, i, t: at, x });
     if (p.st[i].yokoku !== false) {
       const from = i ? p.T[i - 1] : 0;
-      add('yokoku', yokokuAt(p, i));
       if (S.shupatsuByo && t - S.shupatsuByo * 1000 > from) add('shupatsu', t - S.shupatsuByo * 1000);
     }
     add('tochaku', t);
@@ -467,14 +463,13 @@ function tick() {
       const i = e.i, T = R.T[i], fresh = n - e.t < (e.k === 'tochaku' ? 90000 : 8000); // 画面を閉じていた間の分は言わない
       if (e.k === 'chui') { if (fresh) { e.v = true; show('w', i, n + ((e.x.kai || 3) * (e.x.kankaku || 2) + 2) * 1000, e.x.koto); G.chui(e.x); } continue; }
       const fin = i === last() && R.cur === i;           // 出発の前で、まだ家を出ていない
-      if (R.cur >= i && !fin) continue;                  // もう始めている手順は案内しない
+      if (i !== R.cur + 1 && !fin) continue;             // 案内するのは今の手順のことだけ。終わる前に、先の手順は出さない
       if (e.k === 'tochaku') {
         if (R.run && R.cur + 1 === i) { R.cur = i; R.run = false; R.prev = null; if (fresh) play([KOTOBA.tochaku(yomi(i))]); }
         else if (fresh && S.kakunin) { show('c', i, n + 7000, KOTOBA.kakunin); G.kakunin(); } // ボタンが押されていない
         continue;
       }
       if (!fresh) continue;
-      if (e.k === 'yokoku' && !fin) G.yokoku(yomi(i));
       if (e.k === 'shupatsu') { show('h', i, T); G.shupatsu(); }
       if (e.k === 'sokudo') { show('c', i, n + S.sokudoByo * 1000, KOTOBA.sokudo); G.sokudo(); }
     }
@@ -535,8 +530,8 @@ function draw() {
   const h = new Date(P.T[0]); all('.no', pad(h.getMonth() + 1) + pad(h.getDate()) + 'UMTWRFS'[h.getDay()]); // 列番=月日+曜日(日U 月M 火T 水W 木R 金F 土S)
   all('.ry', N); document.querySelectorAll('.ry').forEach(e => e.className = N.length > 1 ? 'ry s' : 'ry');
   set('type', S.name); $('ty').className = S.shatai ? 'sk' : ''; $('ty').style.cssText = `background:${S.chi};color:${S.ji};--n:${Math.max(2, S.name.length)}`;
-  const b = !done && !atEnd && (!R || P.st[nx].yokoku === false || n >= yokokuAt(P, nx) - SETTEI.hyojiSaki * 1000);
-  const nm = done ? '終了' : b || cur < 0 ? P.st[nx].name : P.st[cur].name; set('nextn', nm); set('nxl', done ? '' : b || cur < 0 ? '次は' : 'いま'); $('nx').className = done ? 'none' : ''; $('nx').style.setProperty('--n', Math.max(3, nm.length));
+  // 次の手順は、今の手順を終えて黄色いボタンを押すまで、画面にも声にも出さない
+  const nm = done ? '終了' : P.st[Math.max(0, cur)].name; set('nextn', nm); set('nxl', done ? '' : cur < 0 ? '最初は' : 'いま'); $('nx').className = done ? 'none' : ''; $('nx').style.setProperty('--n', Math.max(3, nm.length));
   if (m === 'c') { set('cT', sc.x); $('cT').style.setProperty('--n', sc.x.length); }
   if (m === 'h') { const a = P.st[sc.i === L && cur === L ? L : Math.max(0, sc.i - 1)].name; set('hN', a); $('hN').style.setProperty('--n', a.length); set('hT', P.st[sc.i].time); } // これから離れる手順と、その出発時刻
   if (m === 'w') { set('wtx', sc.x); $('wtx').style.setProperty('--l', sc.x.split('\n').length); }
@@ -549,15 +544,15 @@ function draw() {
   set('left', done ? '' : (over ? '遅れ ' : 'あと ') + (a < 60 ? Math.floor(a) + '秒' : (over ? Math.floor(a / 60) : Math.ceil(a / 60)) + '分'));
   $('info').classList.toggle('late', !!over);
   set('cur', done ? '運転終了' : cur < 0 ? '開始前' : run ? '次まで待ち' : P.st[cur].name);
-  set('nxt', done || atEnd ? 'なし(終点)' : P.st[nx].name); set('nxtt', done || atEnd ? '' : hm(P.T[nx]));
-  set('loc', done ? (R.log[L] === undefined ? P.st[Math.max(0, cur)].name : P.st[L].name + ' を発車') : cur < 0 ? P.st[0].name + ' の手前' : run ? `${P.st[cur].name} → ${P.st[nx].name}` : P.st[cur].name + (atEnd ? '' : `(${P.st[nx].time}発)`));
+  set('nxt', done ? '―' : hm(P.T[nx]) + (cur < 0 ? ' 開始' : atEnd ? ' 出発' : ' まで'));
+  set('loc', done ? (R.log[L] === undefined ? P.st[Math.max(0, cur)].name : P.st[L].name + ' を発車') : cur < 0 ? P.st[0].name + ' の手前' : P.st[cur].name + (atEnd ? '' : `(${P.st[nx].time}発)`));
 
   const lk = [key, cur, run, done, P.T[0], P.st.map(s => s.name + s.time)].join();
   if (lk !== lineKey) {
     lineKey = lk;
     $('line').replaceChildren(...P.st.map((s, i) => {
       const e = document.createElement('div'), a = document.createElement('span'), t = document.createElement('time');
-      a.textContent = s.name; t.textContent = s.time; e.append(a, t);
+      const mi = done || i <= Math.max(0, cur); a.textContent = mi ? s.name : '\u00a0'; t.textContent = mi ? s.time : '\u00a0'; e.append(a, t);
       e.className = done || i < cur || (i === cur && run) ? 'done' : i === cur ? 'at' : R && run && i === nx ? 'go' : '';
       return e;
     }));
@@ -572,7 +567,7 @@ function draw() {
     $('diff').className = 'diff' + (d === null ? '' : d >= 1000 ? ' late' : ' ok');
     const [t, s] = done ? ['はじめに戻る', '']
       : atEnd || (run && nx === L) ? [P.st[L].name, R.ev.some(e => e.k === 'chui' && e.i >= L - 1 && !e.v) ? '先に注意を言います' : run ? '定刻より早く出る' : '家を出るときにタップ']
-      : run ? [P.st[nx].name + 'を始める', '定刻より早く始める'] : [P.st[cur].name + ' 完了', `押すと「${P.st[nx].name}」へ`];
+      : run ? [P.st[nx].name + 'を始める', '定刻より早く始める'] : [P.st[cur].name + ' 完了', '終わったらタップ'];
     if ($('tap').dataset.k !== t + s) { $('tap').dataset.k = t + s; const e = document.createElement('small'); e.textContent = s; $('tap').replaceChildren(t, e); }
     $('undo').disabled = !R.prev; $('undo').style.opacity = R.prev ? 1 : .45;
   }
@@ -700,7 +695,7 @@ function readSteps(lines, self) {
   if (out[out.length - 1].chui) throw new Error('最後の行は出発にしてください。注意はその前に書きます。');
   return out;
 }
-const OLD = ['teishaByo', 'teimokuByo', 'ryosuByo', 'fukkiByo', 'teishaKai', 'teishaKankaku', 'ryosuKai', 'ryosuKankaku', 'teishaChime', 'teimoku']; // 前の版の設定。読んでも無視する
+const OLD = ['yokokuByo', 'hyojiSaki', 'teishaByo', 'teimokuByo', 'ryosuByo', 'fukkiByo', 'teishaKai', 'teishaKankaku', 'ryosuKai', 'ryosuKankaku', 'teishaChime', 'teimoku']; // 前の版の設定。読んでも無視する
 const FREE = ['koeJosei', 'koeDansei'];
 const CHOICE = { koe: ['koutai', 'josei', 'dansei'], otoShurui: ['ambient', 'playback'], kasanari: ['uwagaki', 'junban'] };
 function readAll(text) {
