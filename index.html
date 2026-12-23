@@ -70,7 +70,12 @@ const SETTEI = {
   otoShurui: 'ambient', // 'ambient'=ポッドキャストなどに重ねる(消音モード中はチャイムが鳴らない) / 'playback'=ほかの音を止めて鳴らす
   kasanari: 'uwagaki', // 声が重なるとき 'uwagaki'=新しい方だけ / 'junban'=順に言う 【推測】
   tenmetsuByo: 1,      // 反転点滅の1周期 【推測】
-  koeHayasa: 1.05, koeTakasa: 1.2,  // やや高めの女性の声【確認】。数値は【推測】
+  koe: 'koutai',       // 'koutai'=1日おきに女性と男性 / 'josei'=いつも女性 / 'dansei'=いつも男性(本家で確認できたのは女性の声だけ)
+  koeJosei: 'jidou', koeDansei: 'jidou', // 使う声の名前。'jidou'=自動で選ぶ
+  koeHayasa: 1.05,
+  koeTakasa: 1.2,        // 女性の声の高さ。やや高め【確認】。数値は【推測】
+  koeTakasaDansei: 0.9,  // 男性の声の高さ
+  koeTakasaDaiyou: 0.5,  // 男性の声がない端末で、女性の声を低くして代わりにするときの高さ
 };
 
 const KOTOBA = {
@@ -101,7 +106,8 @@ const CHIME = {
 :root{color-scheme:dark;--sans:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP",sans-serif;--num:"Helvetica Neue",Arial,sans-serif;
 --yel:#f7d51d;--ink:#111;--paper:#f3f5f6;--navy:#14239a}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%}
+html,body{height:100%;overscroll-behavior:none}
+.case{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
 body{margin:0;background:#23282c;color:#f3f5f6;font:16px/1.5 var(--sans);overflow-x:clip;touch-action:manipulation}
 button,select,textarea{font:inherit;color:inherit}
 button{border:0;border-radius:6px;cursor:pointer;min-height:44px;-webkit-user-select:none;user-select:none}
@@ -157,7 +163,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
 @keyframes blink{50%{opacity:.12}}
 .line span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}.line time{color:#b9c6d2}
 </style>
-<main id="app">
+<main id="app" class="ready">
 <div class="left">
 <div class="case"><div class="bezel">
   <div class="lamps" id="lamps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b></div>
@@ -193,15 +199,17 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
 .types span{display:inline-block}
 .types button[aria-pressed=true]{box-shadow:0 0 0 3px var(--yel)}
 .hint{margin:0;font-size:14px;color:#c3ccd2}
-.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+.hint{text-align:center}
+#go{flex:1;min-height:200px;border-radius:22px;background:var(--yel);color:#111;box-shadow:inset 0 -8px 0 #0002;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+#go b{font-size:clamp(64px,24vw,120px);line-height:1.1;letter-spacing:.08em;margin-right:-.08em}#go small{font-size:19px;font-weight:700}
+#go:active{transform:translateY(3px);box-shadow:inset 0 -3px 0 #0002}
+.ready #info{display:none}
 @media (orientation:landscape) and (max-height:520px){#app{max-width:none;flex-direction:row}.left{flex:0 0 min(50vw,100vh)}.big{min-height:76px}}
 </style>
 <div class="desk">
 <section class="desk" id="start">
-  <div class="types" id="types" role="group" aria-label="種別を選ぶ"></div>
-  <p class="hint" id="auto"></p>
-  <button class="big" id="go">開始<small>押すと声と音が出ます</small></button>
-  <button class="sub" id="trial">試運転(案内のない間は早送り)</button>
+  <button id="go"><b>開始</b><small id="goS"></small></button>
+  <p class="hint">設定は、上の白い画面を2秒長押し</p>
 </section>
 <section class="desk" id="run" hidden>
   <button id="band" hidden></button>
@@ -209,7 +217,7 @@ padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 
   <div class="diff" id="diff"><span id="diffl">定刻との差</span><b id="diffv">―</b></div>
   <button class="big" id="tap"></button>
 </section>
-<div class="row"><button class="sub" id="undo" hidden>戻す</button><button class="sub" id="bMenu">手順</button><button class="sub" id="bList">一覧</button><button class="sub" id="bTest">音声</button><button class="sub" id="bEnd" hidden>終了</button></div>
+<button class="sub" id="undo" hidden>ひとつ前に戻す</button>
 </div>
 </main>
 
@@ -219,11 +227,20 @@ dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 8px;font-size:21px}dialog p{margin:8px 0;font-size:15px}
 dialog table{width:100%;border-collapse:collapse}dialog td,dialog th{padding:7px 4px;border-bottom:1px solid #c5ccd0;text-align:left;font-size:16px}dialog td:nth-child(n+2){font-variant-numeric:tabular-nums}
 dialog textarea,dialog select{width:100%;font-size:17px;border:1px solid #7d8890;border-radius:6px;padding:10px;background:#fff}
+dialog .types button{width:auto;margin:0;border:2px solid #7d8890}dialog .types button[aria-pressed=true]{box-shadow:0 0 0 3px #2546b8}dialog label{display:block;font-size:14px;margin-top:10px}
 dialog textarea{height:210px;line-height:1.6}
 dialog button{background:#2546b8;color:#fff;padding:8px 14px;width:100%;margin-top:8px;font-weight:700}
 dialog button.q{background:#dbe0e3;color:var(--ink)}
 .lateT{color:#c00018;font-weight:700}#err{color:#c00018;font-weight:700}
 </style>
+<dialog id="dAll"><h2>設定</h2>
+  <p id="auto"></p><div class="types" id="types" role="group" aria-label="種別を選ぶ"></div>
+  <button id="bMenu">時刻と手順</button><button class="q" id="bList">一覧</button><button class="q" id="bTest">音声確認</button><button class="q" id="trial">試運転(案内のない間は早送り)</button>
+  <h2 style="margin-top:16px">声</h2><p id="koeN"></p>
+  <label for="koeM">使い方</label><select id="koeM"><option value="koutai">1日おきに女性と男性</option><option value="josei">いつも女性</option><option value="dansei">いつも男性</option></select>
+  <label for="koeF">女性の声</label><select id="koeF"></select><button class="q" id="tryF">女性の声を聞く</button>
+  <label for="koeO">男性の声</label><select id="koeO"></select><button class="q" id="tryO">男性の声を聞く</button>
+  <button class="q" id="bEnd">案内を終わって開始画面へ</button><button data-close>閉じる</button></dialog>
 <dialog id="dList"><h2 id="listT">一覧</h2><table><thead><tr><th>定刻</th><th>手順</th><th>差</th></tr></thead><tbody id="listB"></tbody></table><button class="q" data-close>閉じる</button></dialog>
 <dialog id="dTest"><h2>音声確認</h2><p id="testN"></p><div id="testB"></div><button data-close>閉じる</button></dialog>
 <dialog id="dMenu"><h2>時刻と手順</h2>
@@ -304,13 +321,28 @@ function plan(key) {
 }
 
 /* ---- 音 ---- */
-let ac = null, voice = null, busy = 0, seq = [], keep = null;
+let ac = null, voices = [], busy = 0, seq = [], keep = null;
 const synth = window.speechSynthesis;
-function pickVoice() {
-  const v = synth ? synth.getVoices().filter(x => /^ja/i.test(x.lang)) : [];
-  voice = v.find(x => /kyoko/i.test(x.name)) || v.find(x => /o-?ren|haruka|nanami|google/i.test(x.name)) || v[0] || null;
+const nk = t => t.normalize('NFKC');
+const PREF = {
+  josei:  [/kyoko.*(拡張|enhanced|premium)/i, /kyoko/i, /o-?ren/i, /nanami|haruka|ayumi|sayaka|google/i, /flo|sandy|shelley|grandma/i],
+  dansei: [/otoya.*(拡張|enhanced|premium)/i, /hattori/i, /otoya/i, /ichiro|keita|daichi/i, /reed|eddy|rocko|grandpa/i],
+};
+const loadVoices = () => { voices = synth ? synth.getVoices().filter(x => /^ja/i.test(x.lang)) : []; if ($('dAll').open) drawKoe(); };
+const seibetsu = () => { // 日付で交替する。同じ日のうちは変わらない
+  if (SETTEI.koe !== 'koutai') return SETTEI.koe;
+  const d = new Date(); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) % 2 ? 'dansei' : 'josei';
+};
+function pickVoice(g) { // { v: 声, p: 高さ, sub: 代わりの声か }
+  const want = nk(SETTEI[g === 'josei' ? 'koeJosei' : 'koeDansei']), male = g === 'dansei';
+  let v = want !== 'jidou' && voices.find(x => nk(x.name) === want);
+  if (!v) for (const re of PREF[g]) if (v = voices.find(x => re.test(nk(x.name)))) break;
+  if (v) return { v, p: male ? SETTEI.koeTakasaDansei : SETTEI.koeTakasa, sub: false };
+  v = voices.find(x => !PREF[male ? 'josei' : 'dansei'].some(re => re.test(nk(x.name)))) || voices[0] || null;
+  return { v, p: male ? SETTEI.koeTakasaDaiyou : SETTEI.koeTakasa, sub: male };
 }
-if (synth) { pickVoice(); synth.onvoiceschanged = pickVoice; }
+if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
+let koeTmp = null; // 試聴のあいだだけの指定
 function wakeAudio() {
   try { if (navigator.audioSession) navigator.audioSession.type = SETTEI.otoShurui; } catch (e) {}
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch (e) {}
@@ -328,8 +360,10 @@ function utter(text) {
   $('say').textContent = text;
   if (!synth) return;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'ja-JP'; if (voice) u.voice = voice;
-  u.rate = SETTEI.koeHayasa; u.pitch = SETTEI.koeTakasa; u.volume = 1;
+  if (!voices.length) loadVoices();
+  const c = pickVoice(koeTmp || seibetsu());
+  u.lang = 'ja-JP'; if (c.v) u.voice = c.v;
+  u.rate = SETTEI.koeHayasa; u.pitch = c.p; u.volume = 1;
   keep = u; synth.resume(); synth.speak(u);
 }
 function hush() { seq.forEach(clearTimeout); seq = []; busy = 0; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
@@ -397,7 +431,9 @@ function begin(trial) {
   });
   R.ev.sort((a, b) => a.t - b.t);
   R.ev.forEach(e => { if (e.t <= n) e.f = true; });
-  $('start').hidden = true; $('run').hidden = $('undo').hidden = $('bEnd').hidden = false; scrollTo(0, 0);
+  $('start').hidden = true; $('run').hidden = $('undo').hidden = false; $('app').classList.remove('ready'); scrollTo(0, 0);
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  try { history.pushState({ unten: 1 }, ''); } catch (e) {}
   const w = [KOTOBA.hajime(SHUBETSU[key].name, cars(p))];
   if (cur >= 0) w.push(KOTOBA.genzai(yomi(cur)));
   play([w.join('。')]);
@@ -466,7 +502,7 @@ function finish(voiceOn, d) {
 }
 function toStart() {
   hush(); if (R) R.done = true; unlock(); R = null; sim = null; lockNG = '';
-  $('start').hidden = false; $('run').hidden = $('undo').hidden = $('bEnd').hidden = true; choose(key);
+  $('start').hidden = false; $('run').hidden = $('undo').hidden = true; $('app').classList.add('ready'); choose(key);
 }
 
 /* ---- 表示 ---- */
@@ -531,6 +567,8 @@ function choose(k) {
   [...$('types').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k));
   const d = new Date(plan(k).T[0]), a = autoType(d);
   set('auto', `${d.getMonth() + 1}月${d.getDate()}日の自動判定は「${SHUBETSU[a] ? SHUBETSU[a].name : ''}」です。`);
+  const t = new Date(), y = d.toDateString() === t.toDateString() ? '今日' : '明日';
+  set('goS', `${y} ${d.getMonth() + 1}月${d.getDate()}日(${'日月火水木金土'[d.getDay()]}) ${SHUBETSU[k].name}`);
   draw();
 }
 for (const k in SHUBETSU) {
@@ -541,13 +579,37 @@ for (const k in SHUBETSU) {
 }
 const fromHash = () => { const h = location.hash.slice(1); return Object.hasOwn(SHUBETSU, h) ? h : ''; };
 const firstKey = () => { const a = autoType(new Date(plan(Object.keys(SHUBETSU)[0]).T[0])); return fromHash() || (SHUBETSU[a] ? a : Object.keys(SHUBETSU)[0]); };
-addEventListener('hashchange', () => { if (!R && fromHash()) choose(fromHash()); });
+addEventListener('hashchange', () => { if (!R && fromHash()) choose(fromHash()); if (location.hash === '#menu') openAll(); });
 $('go').onclick = () => begin(false);
 $('trial').onclick = () => begin(true);
 $('tap').onclick = tap;
 $('band').onclick = () => { wakeAudio(); wake(); };
 $('undo').onclick = () => { if (R && R.prev) { Object.assign(R, R.prev, { prev: null }); hush(); $('say').textContent = 'ひとつ前に戻しました。'; draw(); } };
-$('bEnd').onclick = toStart;
+$('bEnd').onclick = () => { $('dAll').close(); toStart(); };
+// 端から戻る操作で、案内の途中に別のページへ行かないようにする
+addEventListener('popstate', () => { if (R && !R.done) try { history.pushState({ unten: 1 }, ''); } catch (e) {} });
+
+/* ---- 設定(白い画面を2秒長押し) ---- */
+const openAll = () => { drawKoe(); choose(key); $('types').style.display = $('trial').style.display = R ? 'none' : ''; $('auto').hidden = !!R; $('bEnd').hidden = !R; if (!$('dAll').open) $('dAll').showModal(); };
+{
+  let h = 0; const c = document.querySelector('.case'), off = () => clearTimeout(h);
+  c.addEventListener('pointerdown', () => { off(); h = setTimeout(openAll, 2000); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(e => c.addEventListener(e, off));
+  c.addEventListener('contextmenu', e => e.preventDefault());
+}
+function drawKoe() {
+  const g = seibetsu(), c = pickVoice(g), o = pickVoice('dansei');
+  set('koeN', !synth ? 'この環境では読み上げが使えません。' : `今日は${g === 'josei' ? '女性' : '男性'}の声${c.v ? '(' + c.v.name + ')' : ''}です。` + (o.sub ? '男性の日本語の声が見つからないので、女性の声を低くして代わりにします。' : ''));
+  $('koeM').value = SETTEI.koe;
+  for (const [id, k] of [['koeF', 'koeJosei'], ['koeO', 'koeDansei']]) {
+    const w = nk(SETTEI[k]), l = [['jidou', '自動'], ...voices.map(v => [nk(v.name), v.name])];
+    if (!l.some(x => x[0] === w)) l.push([w, w + '(この端末にない)']);
+    $(id).replaceChildren(...l.map(([v, t]) => { const e = document.createElement('option'); e.value = v; e.textContent = t; return e; })); $(id).value = w;
+  }
+}
+for (const [id, k] of [['koeM', 'koe'], ['koeF', 'koeJosei'], ['koeO', 'koeDansei']]) $(id).onchange = () => { saved._s = { ...(saved._s || {}), [k]: $(id).value }; store(); applySettei(); drawKoe(); };
+for (const [id, g] of [['tryF', 'josei'], ['tryO', 'dansei']]) $(id).onclick = () => { wakeAudio(); hush(); koeTmp = g; utter('次は、' + SHUBETSU[key].name + 'の案内です'); koeTmp = null; };
+
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
 /* ---- 音声確認 ---- */
@@ -622,7 +684,8 @@ function readSteps(lines, self) {
   if (out[out.length - 1].chui) throw new Error('最後の行は出発にしてください。注意はその前に書きます。');
   return out;
 }
-const CHOICE = { otoShurui: ['ambient', 'playback'], kasanari: ['uwagaki', 'junban'] };
+const FREE = ['koeJosei', 'koeDansei'];
+const CHOICE = { koe: ['koutai', 'josei', 'dansei'], otoShurui: ['ambient', 'playback'], kasanari: ['uwagaki', 'junban'] };
 function readAll(text) {
   const next = JSON.parse(JSON.stringify(saved)), sec = []; let cur = null;
   for (const l of clean(text)) {
@@ -638,7 +701,7 @@ function readAll(text) {
       const m = l.match(/^(\w+)\s*=\s*(.+)$/), k = m && m[1], v = m && m[2].trim();
       if (k === 'shuryo') { next._w = v; continue; }
       if (!m || !Object.hasOwn(DEF, k)) throw new Error(`設定「${l}」がわかりません。`);
-      const ty = typeof DEF[k], x = ty === 'boolean' ? { true: true, false: false }[v] : ty === 'number' ? (/^\d+(\.\d+)?$/.test(v) && +v <= 600 ? +v : undefined) : (CHOICE[k] || []).includes(v) ? v : undefined;
+      const ty = typeof DEF[k], x = ty === 'boolean' ? { true: true, false: false }[v] : ty === 'number' ? (/^\d+(\.\d+)?$/.test(v) && +v <= 600 ? +v : undefined) : (CHOICE[k] || []).includes(v) || (FREE.includes(k) && v.length <= 80) ? v : undefined;
       if (x === undefined || (/Kai$/.test(k) && !(x >= 1 && x <= 20)) || (k === 'tenmetsuByo' && x < .5)) throw new Error(`設定「${l}」の値が使えません。`);
       next._s[k] = x;
     }
@@ -679,6 +742,7 @@ addEventListener('hashchange', fromLink);
 
 choose(firstKey());
 fromLink();
+if (location.hash === '#menu') openAll();
 setInterval(tick, 200);
 }
 </script>
