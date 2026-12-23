@@ -335,15 +335,19 @@ function pickVoice(g) { // { v: 声, p: 高さ, sub: 代わりの声か }
 }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 let koeTmp = null; // 試聴のあいだだけの指定
-let unlocked = false;
+let wakeT = 0;
 // 「ほかの音に重ねる」の指定。最初の音や声より必ず先に行う(後にすると、最初だけポッドキャストが止まるおそれがある)
 function kasaneru() { try { const a = navigator.audioSession; if (a && a.type !== SETTEI.otoShurui) a.type = SETTEI.otoShurui; } catch (e) {} }
 function wakeAudio() {
   kasaneru();
-  // iPhoneは、押した瞬間に一度話させておかないと、あとの読み上げが許されないことがある
-  if (synth && !unlocked) { unlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; synth.speak(u); } catch (e) {} }
-  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch (e) {}
+  // 順番が大事: 先にチャイム側の音(重ねられる扱い)を動かし、声はそのあと。声が先だと、最初だけポッドキャストが止まる
+  if (!wakeT) wakeT = Date.now();
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {});
+    const b = ac.createBufferSource(); b.buffer = ac.createBuffer(1, Math.floor(ac.sampleRate * .5), ac.sampleRate); b.connect(ac.destination); b.start(); // 無音を流して、音の扱いを確定させる
+  } catch (e) {}
 }
+// 最初に押してから声を出すまでの待ち秒。1秒を超えると、iPhoneが読み上げを許さないことがある
+const machi = () => Math.max(0, .5 - (Date.now() - wakeT) / 1000);
 function ring(k) {
   if (ac && ac.state === 'running') for (const [f, t, d, w = 'sine'] of CHIME[k]) {
     const o = ac.createOscillator(), g = ac.createGain(), s = ac.currentTime + t + .02;
@@ -380,13 +384,17 @@ function utter(text) {
   const c = pickVoice(koeTmp || seibetsu());
   u.lang = 'ja-JP'; if (c.v) u.voice = c.v;
   u.rate = SETTEI.koeHayasa; u.pitch = c.p; u.volume = 1;
-  keep = u; synth.resume(); synth.speak(u);
+  keep = u;
+  const go = () => { if (keep === u) { synth.resume(); synth.speak(u); } };
+  if (ac && ac.state !== 'running') Promise.race([ac.resume().catch(() => {}), new Promise(f => setTimeout(f, 300))]).then(go); // 画面に戻った直後も、声より先に音を動かす
+  else go();
 }
-function hush() { seq.forEach(clearTimeout); seq = []; busy = 0; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
+function hush() { keep = null; seq.forEach(clearTimeout); seq = []; busy = 0; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
 // 言葉の列を、始まりから始まりまで kankaku 秒で並べて言う
 function play(words, kankaku = 2, oto = null, okure = 0, maikai = false) { // maikai: 毎回、言葉の前に音を鳴らす
   let t0 = Date.now();
   if (SETTEI.kasanari === 'junban' && busy > t0) t0 = busy; else hush();
+  okure = Math.max(okure, machi());
   const at = (s, f) => seq.push(setTimeout(f, t0 - Date.now() + s * 1000));
   if (oto && CHIME[oto]) words.forEach((w, i) => { if (!i || maikai) at(okure + i * kankaku, () => ring(oto)); });
   const st = okure + (oto ? ringLen(oto) + .05 : .12);
@@ -622,7 +630,7 @@ function drawKoe() {
   }
 }
 for (const [id, k] of [['koeM', 'koe'], ['koeF', 'koeJosei'], ['koeO', 'koeDansei']]) $(id).onchange = () => { saved._s = { ...(saved._s || {}), [k]: $(id).value }; store(); applySettei(); drawKoe(); };
-for (const [id, g] of [['tryF', 'josei'], ['tryO', 'dansei']]) $(id).onclick = () => { wakeAudio(); hush(); koeTmp = g; utter('次は、' + SHUBETSU[key].name + 'の案内です'); koeTmp = null; };
+for (const [id, g] of [['tryF', 'josei'], ['tryO', 'dansei']]) $(id).onclick = () => { wakeAudio(); hush(); seq.push(setTimeout(() => { koeTmp = g; utter('次は、' + SHUBETSU[key].name + 'の案内です'); koeTmp = null; }, machi() * 1000)); };
 
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
