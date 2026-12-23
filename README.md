@@ -82,11 +82,13 @@ shuryo = 出発、進行
 | `hyojiSaki` | 駅名をその声の何秒前に出すか | 4 |
 | `shupatsuByo` | 「出発確認！」を何秒前に言うか(0で言わない) | 50 |
 | `shupatsuKai` / `shupatsuKankaku` | 「ピンポン、出発確認！」の回数 / 間隔の秒 | 2 / 2.6 |
+| `kakuninKai` / `kakuninKankaku` | 「確認！」の回数 / 間隔の秒 | 3 / 1.1 |
 | `sokudoKai` / `sokudoKankaku` | 「速度確認」の回数 / 間隔の秒 | 3 / 2 |
 | `sokudoByo` / `sokudoLampByo` | 速度確認の表示の秒 / ランプがつくまでの秒 | 7 / 3.5 |
 | `shupatsuChime` | 「出発確認！」の前の「ピンポン」(`true` / `false`) | true |
 | `denrei` | 黄色いボタンを押したときの電鈴 | true |
 | `sokudoChime` | 「速度確認」の前の警告チャイム | true |
+| `kakunin` | 定刻に黄色いボタンが押されていないとき「ピンポン×3、確認！」を出すか | true |
 | `sokudo` | 遅れたとき「速度確認」を出すか | true |
 | `sokudoOkure` | それを定刻の何秒後に出すか | 60 |
 | `otoShurui` | `ambient`(ほかの音に重ねる) / `playback`(ほかの音を止める) | ambient |
