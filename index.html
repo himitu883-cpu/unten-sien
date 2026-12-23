@@ -517,7 +517,7 @@ function draw() {
   // 本家ふうの画面
   const sc = R && !done && R.scr, m = sc ? sc.m : 'n';
   $('lcd').className = 'lcd m-' + m;
-  const h = new Date(P.T[0]); all('.no', h.getHours() + String(h.getMinutes()).padStart(2, '0') + 'M');
+  const h = new Date(P.T[0]); all('.no', pad(h.getMonth() + 1) + pad(h.getDate()) + 'UMTWRFS'[h.getDay()]); // 列番=月日+曜日(日U 月M 火T 水W 木R 金F 土S)
   all('.ry', N); document.querySelectorAll('.ry').forEach(e => e.className = N.length > 1 ? 'ry s' : 'ry'); set('ryn', N);
   set('type', S.name); $('ty').className = S.shatai ? 'sk' : ''; $('ty').style.cssText = `background:${S.chi};color:${S.ji};--n:${Math.max(2, S.name.length)}`;
   const b = !done && !atEnd && (!R || P.st[nx].yokoku === false || n >= yokokuAt(P, nx) - SETTEI.hyojiSaki * 1000);
