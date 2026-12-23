@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>朝の運転支援</title>
+<meta name="claude:search" content="朝の支度を列車の運転に見立て、手順を「駅」として声と画面で案内する日本語のページ。種別を選んで開始すると、次の手順の予告、停車の連呼、時刻の到着案内、定刻との差を知らせる。白と黄色の車載端末風の画面と7個のランプ。朝のルーティンタイマー、時刻表アラーム。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="朝の運転支援">
+<meta name="theme-color" content="#23282c">
+<script>
+/* ============================================================
+   ここを書きかえる  【確認】=動画・写真で確認 【推測】=仮の値
+   ============================================================ */
+
+// 注意喚起の定型。文言・回数・間隔(秒)は動画2で【確認】。画面は映っていないので【推測】
+const CHUI = {
+  chokuchui:  { koto: '交直切替注意',       kai: 3, kankaku: 2, oto: 'shirase' },
+  chokugiri:  { koto: '交直切替',           kai: 3, kankaku: 1.7 },
+  section:    { koto: '交直セクションです', kai: 3, kankaku: 6 },
+  musenki:    { koto: '無線機切替',         kai: 2, kankaku: 2 },
+  bunki:      { koto: '分岐器制限、35キロ', kai: 3, kankaku: 2 },
+};
+
+/* time  : 定刻    name : 画面の名前    yomi : 読み(省略可)
+   yokoku: false にすると、到着までの案内を鳴らさない
+   chui  : その手順の途中で鳴らす注意喚起(省略可)。ato は定刻から何秒後か
+           例) chui: [{ ato: 180, ...CHUI.musenki }]
+           例) chui: [{ ato: 180, koto: '薬、確認', kai: 3, kankaku: 2 }]
+   最後の行が「出発」(終点)になります。 */
+const TEJUN = [
+  { time: '7:30', name: '起床', yokoku: false },   // 定刻前に起こさないため false
+  { time: '7:35', name: '手順2' },
+  { time: '7:45', name: '手順3' },
+  { time: '8:00', name: '手順4' },
+  { time: '8:15', name: '出発' },
+];
+
+// 同じ手順のまま、時刻だけ何分かずらす
+const zurasu = (tejun, fun) => tejun.map(t => {
+  const [h, m] = t.time.split(':').map(Number), x = h * 60 + m + fun;
+  return { ...t, time: Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0') };
+});
+
+/* 種別。左の英字は、ショートカットのURLの末尾に付ける名前(例: …#hayaoki)
+   ryosu: 両数。省略すると手順の数になる
+   白地・黒字は「普通」(動画1)、黒地・橙の斜体は「快速」(2010年の写真)、
+   黒地・青の斜体は「新快速」(2026年の写真)で【確認】。赤は【推測】 */
+const SHUBETSU = {
+  heijitsu:   { name: '平日', ji: '#111111', chi: '#eef0f0', shatai: false, tejun: TEJUN },
+  kyujitsu:   { name: '休日', ji: '#f08a24', chi: '#0b0c0e', shatai: true,  tejun: TEJUN },
+  shukujitsu: { name: '祝日', ji: '#ff5a4d', chi: '#0b0c0e', shatai: true,  tejun: TEJUN },
+  hayaoki:    { name: '早起', ji: '#2f86ff', chi: '#0b0c0e', shatai: true,  tejun: zurasu(TEJUN, -60) },
+};
+
+const SETTEI = {
+  // 定刻の何秒前に始めるか
+  yokokuByo: 120,      // 「次は、○○、停車」 【確認】約100秒前(動画1)、約134秒前(動画2)の間
+  hyojiSaki: 4,        // 駅名は声の何秒前に出るか 【確認】4秒
+  teishaByo: 50,       // 「停車」 【確認】約38秒前(動画1)、約62秒前(動画2)の間
+  teimokuByo: 30,      // 「所定停目」 【確認】約30秒前(動画2)
+  ryosuByo: 17,        // 「○両停車」 【確認】約17秒前
+  fukkiByo: 14,        // 定刻の何秒後に通常画面へ戻るか 【確認】約14秒
+  // 連呼
+  teishaKai: 3, teishaKankaku: 1,   // 【確認】動画2
+  ryosuKai: 8, ryosuKankaku: 2,     // 【確認】約2秒間隔。停止まで続く(動画1)。4回なら動画2
+  sokudoKai: 3, sokudoKankaku: 2,   // 【確認】動画1
+  sokudoByo: 7, sokudoLampByo: 3.5, // 【確認】7秒表示し、後半にランプ全点灯
+  // 入り切り
+  teishaChime: true,   // 「停車」の前の2音。動画2では鳴り、動画1では確認できない
+  sokudoChime: true,   // 「速度確認」の前の警告チャイム。動画1では確認できず、希望により追加した独自の音
+  teimoku: true,       // 「所定停目」と「停車です」。番号の意味は不明で、ここでは何番目の手順か【推測】
+  sokudo: true,        // 定刻を過ぎても終わらないとき「速度確認」を出す(この使い方は独自)
+  sokudoOkure: 60,     // それを定刻の何秒後に出すか
+  otoShurui: 'ambient', // 'ambient'=ポッドキャストなどに重ねる(消音モード中はチャイムが鳴らない) / 'playback'=ほかの音を止めて鳴らす
+  kasanari: 'uwagaki', // 声が重なるとき 'uwagaki'=新しい方だけ / 'junban'=順に言う 【推測】
+  tenmetsuByo: 1,      // 反転点滅の1周期 【推測】
+  koeHayasa: 1.05, koeTakasa: 1.2,  // やや高めの女性の声【確認】。数値は【推測】
+};
+
+const KOTOBA = {
+  yokoku:  x => `次は、${x}、停車`,     // 【確認】動画1・2
+  teisha:  '停車',                      // 【確認】動画1・2
+  teimoku: n => `所定停目、${n}`,       // 【確認】動画2
+  teishadesu: '停車です',               // 【確認】動画2
+  ryosu:   n => `${n}両停車`,           // 【確認】動画1・2
+  sokudo:  '速度確認',                  // 【確認】動画1
+  // ここから下は、本家にない独自の言葉
+  tochaku: x => `${x}、停車です`,
+  shuten:  x => `${x}、時刻です`,
+  okure:   d => `${d}、遅れ`,
+  hajime:  (s, n) => `種別、${s}、${n}両`,
+  genzai:  x => `現在、${x}`,
+  shuryo:  '出発、進行',                // 最後に言う言葉
+};
+
+// チャイム [周波数, 開始秒, 長さ]。音の並び方は動画2で【確認】、音の高さは【推測】
+const CHIME = {
+  panpon:  [[1047, 0, .26], [880, .24, .4]],                                  // 高め→やや低め
+  shirase: [[1047, 0, .18], [1319, .14, .18], [1568, .28, .18], [2093, .42, .5]], // 明るい数音
+  keikoku: [[1960, 0, .1, 'square'], [1960, .17, .1, 'square'], [1960, .34, .16, 'square']], // ピピピ(独自)
+};
+/* ========================= ここまで ========================= */
+</script>
+<style>
+:root{color-scheme:dark;--sans:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP",sans-serif;--num:"Helvetica Neue",Arial,sans-serif;
+--yel:#f7d51d;--ink:#111;--paper:#f3f5f6;--navy:#14239a}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:#23282c;color:#f3f5f6;font:16px/1.5 var(--sans);overflow-x:clip;touch-action:manipulation}
+button,select,textarea{font:inherit;color:inherit}
+button{border:0;border-radius:6px;cursor:pointer;min-height:44px;-webkit-user-select:none;user-select:none}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{min-height:100dvh;max-width:560px;margin:auto;display:flex;flex-direction:column;gap:10px;
+padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.left{display:flex;flex-direction:column;gap:10px}
+.case{background:#b9c0c4;border-radius:18px;padding:7px;box-shadow:inset 0 2px 0 #fff8,inset 0 -3px 0 #0003,0 6px 16px #0006}
+.bezel{background:#0b0c0d;border-radius:12px;padding:7px 10px 11px}
+.lamps{display:flex;gap:16px;justify-content:center;align-items:center;height:18px;margin-bottom:5px;position:relative}
+.lamps i{width:10px;height:10px;border-radius:50%;background:#33302e}
+.lamps i.on{background:#ff5a1f;box-shadow:0 0 9px 2px #ff5a1f}
+.lamps b{position:absolute;right:2px;width:8px;height:8px;border-radius:50%;background:#26303a}.lamps b.on{background:#3a8bff;box-shadow:0 0 7px #3a8bff}
+.lcd{container-type:inline-size;aspect-ratio:480/272;background:#111;color:var(--ink);overflow:hidden;position:relative}
+.lcd>div{position:absolute;inset:0;display:none;gap:2px;background:#111}
+.lcd span{white-space:nowrap;line-height:1.1}
+.no{position:absolute;left:1.6cqw;top:.6cqw;font:5cqw/1.2 var(--num)}
+.lcd section{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.m-n #sN,.m-t #sT{display:grid;grid-template-columns:68fr 32fr}
+#sN{grid-template-rows:1fr 1fr}
+.car{background:var(--yel);grid-column:2}.car span{font:500 34cqw/1 var(--num);letter-spacing:-.05em}.car .s{font-size:24cqw}
+#sN .car{grid-row:1/3}
+#ty span{font-weight:700;font-size:min(19cqw,calc(56cqw/var(--n,2)));letter-spacing:.08em;margin-right:-.08em}
+#ty.sk span{font-weight:800;transform:skewX(-14deg)}
+#nx{background:#fbfcfc}#nx.none{background:#9ba1a3}#nx span{font-weight:500;font-size:min(14cqw,calc(60cqw/var(--n,3)))}
+#sT section:first-child{background:#fff;animation:inv var(--tm) steps(1) infinite}#sT section:first-child span{font-weight:700;font-size:27cqw}
+@keyframes inv{0%{background:#fff;color:#111}50%{background:var(--navy);color:#fff6c8}}
+.m-c #sC,.m-r #sR,.m-w #sW{display:grid}
+#sC section{background:var(--yel);color:var(--navy);animation:spd var(--tm) steps(1) infinite}#sC span{font-weight:700;font-size:22cqw}
+@keyframes spd{0%{background:var(--yel);color:var(--navy)}50%{background:var(--navy);color:var(--yel)}}
+#sR section{background:#fff;align-items:baseline;padding-top:7cqw}#sR b{font:500 46cqw/1 var(--num);letter-spacing:-.05em}#sR em{font-style:normal;font-weight:700;font-size:23cqw;line-height:1;margin-left:2cqw}
+#sW section{background:#fff;padding:2cqw}#sW span{white-space:normal;text-align:center;text-wrap:balance;font-weight:700;font-size:13cqw}
+.info{background:#111416;border-radius:12px;padding:8px 12px}
+.info dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:baseline}
+.info dt{font-size:13px;color:#b9c6d2;white-space:nowrap}.info dd{margin:0;font-weight:700;overflow-wrap:anywhere;font-size:17px}
+.info dd.w{grid-column:2/4}.info time{font-family:var(--num);font-variant-numeric:tabular-nums}
+#cur{font-size:22px;line-height:1.3}#left{text-align:right;font-variant-numeric:tabular-nums}.late #left{color:#ff8375}
+.head{display:flex;justify-content:space-between;font-size:14px;color:#d3dade;margin-bottom:2px}.head time{font-size:17px;color:#fff}
+#band{display:block;width:100%;padding:4px 8px;background:var(--yel);color:#b8001a;font-weight:700;font-size:14px;text-align:center}
+.line{display:flex;margin-top:6px}
+.line div{flex:1;text-align:center;font-size:13px;line-height:1.25;position:relative;padding-top:20px;overflow:hidden}
+.line div::before{content:"";position:absolute;left:0;right:0;top:7px;height:4px;background:#4a545c}
+.line div:first-child::before{left:50%}.line div:last-child::before{right:50%}
+.line div::after{content:"";position:absolute;left:50%;top:2px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:#111416;border:3px solid #7d8890}
+.line .done::after{background:#7d8890}.line .at::after{background:var(--yel);border-color:var(--yel)}
+.line .go::after{border-color:var(--yel);animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:.12}}
+.line span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}.line time{color:#b9c6d2}
+</style>
+<main id="app">
+<div class="left">
+<div class="case"><div class="bezel">
+  <div class="lamps" id="lamps" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><b></b></div>
+  <div class="lcd m-n" id="lcd">
+    <div id="sN"><section id="ty" aria-label="種別"><small class="no"></small><span id="type"></span></section><section class="car"><span class="ry"></span></section><section id="nx" aria-label="次の手順"><span id="nextn"></span></section></div>
+    <div id="sT"><section><small class="no"></small><span>停車</span></section><section class="car"><span class="ry"></span></section></div>
+    <div id="sC"><section><span>速度確認</span></section></div>
+    <div id="sR"><section><small class="no"></small><b id="ryn"></b><em>両</em></section></div>
+    <div id="sW"><section><span id="wtx"></span></section></div>
+  </div>
+</div></div>
+<div class="info" id="info">
+  <div class="head"><span id="day"></span><time id="clock"></time></div>
+  <dl><dt>現在の手順</dt><dd id="cur"></dd><dd id="left"></dd>
+  <dt>次の手順</dt><dd id="nxt"></dd><dd><time id="nxtt"></time></dd>
+  <dt>現在地</dt><dd id="loc" class="w"></dd></dl>
+  <div class="line" id="line"></div>
+</div>
+</div>
+
+<style>
+.desk{flex:1;display:flex;flex-direction:column;gap:10px}
+#say{margin:0;min-height:1.5em;text-align:center;font-size:15px;color:#d3dade}
+.diff{display:flex;justify-content:space-between;align-items:baseline;background:#15191c;border-radius:8px;padding:6px 14px}
+.diff span{font-size:14px;color:#c3ccd2}.diff b{font-size:24px;line-height:1.3;font-variant-numeric:tabular-nums}
+.diff.late b{color:#ff8375}.diff.ok b{color:var(--yel)}
+.big{flex:1;min-height:96px;max-height:200px;border-radius:14px;background:var(--yel);color:#111;font-size:28px;font-weight:800;line-height:1.25;box-shadow:inset 0 -6px 0 #0002}
+.big:active{transform:translateY(2px);box-shadow:inset 0 -2px 0 #0002}
+.big small{display:block;font-size:15px;font-weight:600}
+.sub{background:#3a4248;color:#fff;padding:8px 6px;font-size:15px}
+.types{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.types button{border:2px solid #4a545c;font-weight:700;font-size:20px;padding:8px 0}
+.types span{display:inline-block}
+.types button[aria-pressed=true]{box-shadow:0 0 0 3px var(--yel)}
+.hint{margin:0;font-size:14px;color:#c3ccd2}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+@media (orientation:landscape) and (max-height:520px){#app{max-width:none;flex-direction:row}.left{flex:0 0 min(50vw,100vh)}.big{min-height:76px}}
+</style>
+<div class="desk">
+<section class="desk" id="start">
+  <div class="types" id="types" role="group" aria-label="種別を選ぶ"></div>
+  <p class="hint" id="auto"></p>
+  <button class="big" id="go">開始<small>押すと声と音が出ます</small></button>
+  <button class="sub" id="trial">試運転(案内のない間は早送り)</button>
+</section>
+<section class="desk" id="run" hidden>
+  <button id="band" hidden></button>
+  <p id="say" aria-live="polite"></p>
+  <div class="diff" id="diff"><span id="diffl">定刻との差</span><b id="diffv">―</b></div>
+  <button class="big" id="tap"></button>
+</section>
+<div class="row"><button class="sub" id="undo" hidden>戻す</button><button class="sub" id="bMenu">手順</button><button class="sub" id="bList">一覧</button><button class="sub" id="bTest">音声</button><button class="sub" id="bEnd" hidden>終了</button></div>
+</div>
+</main>
+
+<style>
+dialog{border:0;border-radius:14px;background:var(--paper);color:var(--ink);width:min(520px,calc(100vw - 24px));max-height:86dvh;overflow:auto;padding:18px;color-scheme:light}
+dialog::backdrop{background:#000a}
+dialog h2{margin:0 0 8px;font-size:21px}dialog p{margin:8px 0;font-size:15px}
+dialog table{width:100%;border-collapse:collapse}dialog td,dialog th{padding:7px 4px;border-bottom:1px solid #c5ccd0;text-align:left;font-size:16px}dialog td:nth-child(n+2){font-variant-numeric:tabular-nums}
+dialog textarea,dialog select{width:100%;font-size:17px;border:1px solid #7d8890;border-radius:6px;padding:10px;background:#fff}
+dialog textarea{height:210px;line-height:1.6}
+dialog button{background:#2546b8;color:#fff;padding:8px 14px;width:100%;margin-top:8px;font-weight:700}
+dialog button.q{background:#dbe0e3;color:var(--ink)}
+.lateT{color:#c00018;font-weight:700}#err{color:#c00018;font-weight:700}
+</style>
+<dialog id="dList"><h2 id="listT">一覧</h2><table><thead><tr><th>定刻</th><th>手順</th><th>差</th></tr></thead><tbody id="listB"></tbody></table><button class="q" data-close>閉じる</button></dialog>
+<dialog id="dTest"><h2>音声確認</h2><p id="testN"></p><div id="testB"></div><button data-close>閉じる</button></dialog>
+<dialog id="dMenu"><h2>時刻と手順</h2>
+  <label for="edType">種別</label><select id="edType"></select>
+  <p>1行にひとつ、「時刻 名前」の形で書きます。最後の行が出発です。</p>
+  <textarea id="edText" aria-label="時刻と手順" spellcheck="false"></textarea>
+  <p id="err" role="alert"></p><p id="edNote"></p>
+  <button id="edSave">この端末に保存</button><button class="q" id="edReset">元の時刻に戻す</button><button class="q" data-close>閉じる</button></dialog>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const pad = x => String(x).padStart(2, '0');
+const hm = ms => { const d = new Date(ms); return d.getHours() + ':' + pad(d.getMinutes()); };
+
+/* ---- 保存(使えない環境では、その場かぎり) ---- */
+const KEY = 'asa-unten-v1';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+const store = () => { try { localStorage.setItem(KEY, JSON.stringify(saved)); return true; } catch (e) { return false; } };
+const steps = k => saved[k] || SHUBETSU[k].tejun;
+
+
+/* ---- 時計(試運転では、案内のない間だけ早送り) ---- */
+let sim = null;
+const now = () => sim ? sim.v : Date.now();
+function stepSim() {
+  if (!sim) return;
+  const r = Date.now(), dt = Math.min(1000, r - sim.r); sim.r = r;
+  const e = R && R.ev.find(x => !x.f), gap = e ? e.t - sim.v : 1e9;
+  sim.fast = r > busy + 1500 && gap > 1500 && sim.v > R.scrEnd;
+  sim.v += sim.fast ? Math.min(dt * 40, gap - 1200) : dt;
+}
+
+/* ---- 祝日(現行法の規則による計算。臨時の変更には未対応) ---- */
+function holidays(y) {
+  const s = new Set(), add = (m, d) => s.add(m * 100 + d);
+  const mon = (m, n) => add(m, 1 + (8 - new Date(y, m - 1, 1).getDay()) % 7 + (n - 1) * 7);
+  const eq = b => Math.floor(b + 0.242194 * (y - 1980) - Math.floor((y - 1980) / 4));
+  [[1,1],[2,11],[2,23],[4,29],[5,3],[5,4],[5,5],[8,11],[11,3],[11,23],[3,eq(20.8431)],[9,eq(23.2488)]].forEach(a => add(...a));
+  mon(1, 2); mon(7, 3); mon(9, 3); mon(10, 2);
+  const has = d => s.has((d.getMonth() + 1) * 100 + d.getDate());
+  const base = [...s];
+  for (const c of base) { // 国民の休日
+    const m = Math.floor(c / 100) - 1, d = c % 100;
+    if (s.has((new Date(y, m, d + 2).getMonth() + 1) * 100 + new Date(y, m, d + 2).getDate())) {
+      const x = new Date(y, m, d + 1); if (!has(x) && x.getDay()) add(x.getMonth() + 1, x.getDate());
+    }
+  }
+  for (const c of base) { // 振替休日
+    const x = new Date(y, Math.floor(c / 100) - 1, c % 100);
+    if (x.getDay() === 0) { do x.setDate(x.getDate() + 1); while (has(x)); add(x.getMonth() + 1, x.getDate()); }
+  }
+  return s;
+}
+const isHoliday = d => holidays(d.getFullYear()).has((d.getMonth() + 1) * 100 + d.getDate());
+const autoType = d => isHoliday(d) ? 'shukujitsu' : d.getDay() % 6 === 0 ? 'kyujitsu' : 'heijitsu';
+
+/* ---- ダイヤを今日(終わっていれば明日)の時刻にする ---- */
+function plan(key) {
+  const st = steps(key), n = new Date();
+  const at = o => st.map(s => { const [h, m] = s.time.split(':').map(Number); return new Date(n.getFullYear(), n.getMonth(), n.getDate() + o, h, m).getTime(); });
+  let T = at(0);
+  if (Date.now() > T[T.length - 1] + 30 * 60000) T = at(1);
+  return { st, T };
+}
+
+/* ---- 音 ---- */
+let ac = null, voice = null, busy = 0, seq = [], keep = null;
+const synth = window.speechSynthesis;
+function pickVoice() {
+  const v = synth ? synth.getVoices().filter(x => /^ja/i.test(x.lang)) : [];
+  voice = v.find(x => /kyoko/i.test(x.name)) || v.find(x => /o-?ren|haruka|nanami|google/i.test(x.name)) || v[0] || null;
+}
+if (synth) { pickVoice(); synth.onvoiceschanged = pickVoice; }
+function wakeAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = SETTEI.otoShurui; } catch (e) {}
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch (e) {}
+}
+function ring(k) {
+  if (ac && ac.state === 'running') for (const [f, t, d, w = 'sine'] of CHIME[k]) {
+    const o = ac.createOscillator(), g = ac.createGain(), s = ac.currentTime + t + .02;
+    o.type = w; o.frequency.value = f;
+    g.gain.setValueAtTime(0, s); g.gain.linearRampToValueAtTime(w === 'sine' ? .45 : .16, s + .008); if (w !== 'sine') g.gain.setValueAtTime(.16, s + d); g.gain.exponentialRampToValueAtTime(.0008, s + d + .05);
+    o.connect(g).connect(ac.destination); o.start(s); o.stop(s + d + .08);
+  }
+}
+const ringLen = k => k && CHIME[k] ? Math.max(...CHIME[k].map(x => x[1] + x[2])) : 0;
+function utter(text) {
+  $('say').textContent = text;
+  if (!synth) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP'; if (voice) u.voice = voice;
+  u.rate = SETTEI.koeHayasa; u.pitch = SETTEI.koeTakasa; u.volume = 1;
+  keep = u; synth.resume(); synth.speak(u);
+}
+function hush() { seq.forEach(clearTimeout); seq = []; busy = 0; if (synth && (synth.speaking || synth.pending)) synth.cancel(); }
+// 言葉の列を、始まりから始まりまで kankaku 秒で並べて言う
+function play(words, kankaku = 2, oto = null, okure = 0) {
+  let t0 = Date.now();
+  if (SETTEI.kasanari === 'junban' && busy > t0) t0 = busy; else hush();
+  const at = (s, f) => seq.push(setTimeout(f, t0 - Date.now() + s * 1000));
+  if (oto && CHIME[oto]) at(okure, () => ring(oto));
+  const st = okure + (oto ? ringLen(oto) + .05 : .12);
+  words.forEach((w, i) => at(st + i * kankaku, () => utter(w)));
+  busy = t0 + (st + (words.length - 1) * kankaku + .6 + words[words.length - 1].length * .17) * 1000;
+}
+const rep = (w, n) => Array(Math.max(1, n)).fill(w);
+const G = { // 案内ごとの鳴らし方
+  yokoku:  x => play([KOTOBA.yokoku(x)]),
+  teisha:  () => play(rep(KOTOBA.teisha, SETTEI.teishaKai), SETTEI.teishaKankaku, SETTEI.teishaChime ? 'panpon' : null),
+  teimoku: n => play([KOTOBA.teimoku(n), KOTOBA.teishadesu, KOTOBA.teimoku(n)], 2),
+  ryosu:   n => play(rep(KOTOBA.ryosu(n), SETTEI.ryosuKai), SETTEI.ryosuKankaku),
+  sokudo:  () => play(rep(KOTOBA.sokudo, SETTEI.sokudoKai), SETTEI.sokudoKankaku, SETTEI.sokudoChime ? 'keikoku' : null, SETTEI.sokudoChime ? 0 : .8),
+  chui:    c => play(rep(c.koto, c.kai || 3), c.kankaku || 2, c.oto),
+};
+
+/* ---- 画面を消さない ---- */
+let lock = null, lockNG = '';
+async function wake() {
+  if (!R || R.done || document.hidden) return;
+  if (!('wakeLock' in navigator)) lockNG = 'この環境では使えません';
+  else if (!lock) try {
+    const l = await navigator.wakeLock.request('screen');
+    if (!R || R.done) { l.release(); return; }
+    lock = l; lockNG = ''; l.addEventListener('release', () => { if (lock === l) lock = null; });
+  } catch (e) { lockNG = '許可されませんでした'; }
+  draw();
+}
+const unlock = () => { if (lock) { lock.release().catch(() => {}); lock = null; } };
+document.addEventListener('visibilitychange', () => { if (!document.hidden && R && !R.done) { wakeAudio(); wake(); tick(); } });
+
+/* ---- 運転 ---- */
+let key = 'heijitsu', R = null; // R: 運転中の状態
+const yomi = i => R.st[i].yomi || R.st[i].name;
+const last = () => R.st.length - 1;
+const cars = P => SHUBETSU[key].ryosu || P.st.length;
+const span = ms => { const s = Math.round(Math.abs(ms) / 1000); return s < 60 ? s + '秒' : Math.floor(s / 60) + '分' + (s % 60 ? s % 60 + '秒' : ''); };
+const spanSay = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + '秒' : Math.floor(s / 60) + '分'; };
+const yokokuAt = (P, i) => Math.max(P.T[i] - SETTEI.yokokuByo * 1000, i ? P.T[i - 1] + 20000 : 0);
+
+function begin(trial) {
+  wakeAudio();
+  const p = plan(key), S = SETTEI;
+  sim = trial ? { r: Date.now(), v: p.T[0] - 8000, fast: false } : null;
+  const n = now();
+  let cur = -1; p.T.forEach((t, i) => { if (n >= t) cur = i; });
+  R = { ...p, cur, run: cur < 0, log: [], diff: null, ev: [], prev: null, scr: null, scrEnd: 0, done: false };
+  p.T.forEach((t, i) => {
+    const add = (k, at, x) => R.ev.push({ k, i, t: at, x });
+    if (p.st[i].yokoku !== false) {
+      const from = i ? p.T[i - 1] : 0;
+      add('yokoku', yokokuAt(p, i));
+      [['teisha', S.teishaByo], ['teimoku', S.teimoku ? S.teimokuByo : 0], ['ryosu', S.ryosuByo]].forEach(([k, b]) => { if (b && t - b * 1000 > from) add(k, t - b * 1000); });
+    }
+    add('tochaku', t);
+    if (S.sokudo && i) add('sokudo', t + S.sokudoOkure * 1000);
+    (p.st[i].chui || []).forEach(c => add('chui', t + (c.ato || 0) * 1000, c));
+  });
+  R.ev.sort((a, b) => a.t - b.t);
+  R.ev.forEach(e => { if (e.t <= n) e.f = true; });
+  $('start').hidden = true; $('run').hidden = $('undo').hidden = $('bEnd').hidden = false; scrollTo(0, 0);
+  const w = [KOTOBA.hajime(SHUBETSU[key].name, cars(p))];
+  if (cur >= 0) w.push(KOTOBA.genzai(yomi(cur)));
+  play([w.join('。')]);
+  wake(); draw();
+}
+const show = (m, i, end, x) => { R.scr = { m, i, end, x, s: now() }; R.scrEnd = end; };
+
+function tick() {
+  stepSim();
+  if (R && !R.done) {
+    const n = now(), S = SETTEI;
+    for (const e of R.ev) {
+      if (e.f || n < e.t) continue;
+      e.f = true;
+      const i = e.i, T = R.T[i], fresh = n - e.t < (e.k === 'tochaku' ? 90000 : 8000); // 画面を閉じていた間の分は言わない
+      if (e.k === 'chui') { if (fresh) { show('w', i, n + ((e.x.kai || 3) * (e.x.kankaku || 2) + 2) * 1000, e.x.koto); G.chui(e.x); } continue; }
+      if (R.cur >= i) continue;                          // もう始めている手順は案内しない
+      if (e.k === 'tochaku') {
+        if (R.run && R.cur + 1 === i) { R.cur = i; R.run = false; R.prev = null; }
+        if (n < T + S.fukkiByo * 1000) show('r', i, T + S.fukkiByo * 1000);
+        if (fresh) play([i === last() ? KOTOBA.shuten(yomi(i)) : KOTOBA.tochaku(yomi(i))]);
+        continue;
+      }
+      if (!fresh) continue;
+      if (e.k === 'yokoku') G.yokoku(yomi(i));
+      if (e.k === 'teisha') { show('t', i, T - S.ryosuByo * 1000 + 600); G.teisha(); }
+      if (e.k === 'teimoku') G.teimoku(i + 1);
+      if (e.k === 'ryosu') { show('r', i, T + S.fukkiByo * 1000); G.ryosu(cars(R)); }
+      if (e.k === 'sokudo') { show('c', i, n + S.sokudoByo * 1000); G.sokudo(); }
+    }
+    if (R.scr && n >= R.scr.end) R.scr = null;
+    if (n > R.T[last()] + 10 * 60000) finish(false);     // 出発を押し忘れたとき
+  }
+  draw();
+}
+
+const clearFor = () => { if (R.scr && R.scr.i <= R.cur) { R.scr = null; R.scrEnd = 0; } hush(); };
+function tap() {
+  if (!R) return;
+  wakeAudio();
+  if (R.done) { toStart(); return; }
+  const n = now(), nx = R.cur + 1;
+  R.prev = { cur: R.cur, run: R.run, log: [...R.log], diff: R.diff };
+  if (R.run && nx < last()) { R.cur = nx; R.run = false; clearFor(); $('say').textContent = ''; draw(); return; } // 早めに次を始める
+  if (R.cur === last() || (R.run && nx === last())) {    // 出発
+    R.cur = last(); R.run = false;
+    const d = n - R.T[last()]; R.log[last()] = R.diff = d;
+    finish(true, d); return;
+  }
+  const d = n - R.T[nx]; R.log[R.cur] = R.diff = d;      // 終わらせる定刻は「次の手順の時刻」
+  if (d >= 0) { R.cur = nx; clearFor(); if (d >= 1000) play([KOTOBA.okure(spanSay(d))]); }
+  else R.run = true;                                     // 進行中の連呼はそのまま続ける
+  draw();
+}
+function finish(voiceOn, d) {
+  R.done = true; R.prev = null; R.scr = null; R.scrEnd = 0;
+  if (voiceOn) play([...(d >= 1000 ? [KOTOBA.okure(spanSay(d))] : []), KOTOBA.shuryo], 2.2);
+  else { hush(); $('say').textContent = '出発が押されないまま10分過ぎたので、終わりました。'; }
+  unlock(); draw();
+}
+function toStart() {
+  hush(); if (R) R.done = true; unlock(); R = null; sim = null; lockNG = '';
+  $('start').hidden = false; $('run').hidden = $('undo').hidden = $('bEnd').hidden = true; choose(key);
+}
+
+/* ---- 表示 ---- */
+const set = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+const all = (q, t) => document.querySelectorAll(q).forEach(e => { if (e.textContent !== t) e.textContent = t; });
+const lampEls = [...document.querySelectorAll('#lamps i')], gps = document.querySelector('#lamps b');
+document.documentElement.style.setProperty('--tm', SETTEI.tenmetsuByo + 's');
+let lineKey = '';
+function draw() {
+  const n = now(), D = new Date(n), S = SHUBETSU[key], P = R || plan(key), L = P.st.length - 1;
+  const cur = R ? R.cur : -1, run = R ? R.run : true, done = R && R.done;
+  const nx = Math.min(cur + 1, L), atEnd = cur === L, N = String(cars(P));
+  // 本家ふうの画面
+  const sc = R && !done && R.scr, m = sc ? sc.m : 'n';
+  $('lcd').className = 'lcd m-' + m;
+  const h = new Date(P.T[0]); all('.no', h.getHours() + String(h.getMinutes()).padStart(2, '0') + 'M');
+  all('.ry', N); document.querySelectorAll('.ry').forEach(e => e.className = N.length > 1 ? 'ry s' : 'ry'); set('ryn', N);
+  set('type', S.name); $('ty').className = S.shatai ? 'sk' : ''; $('ty').style.cssText = `background:${S.chi};color:${S.ji};--n:${Math.max(2, S.name.length)}`;
+  const b = !done && !atEnd && (!R || P.st[nx].yokoku === false || n >= yokokuAt(P, nx) - SETTEI.hyojiSaki * 1000);
+  const nm = b ? P.st[nx].name : ''; set('nextn', nm); $('nx').className = nm ? '' : 'none'; $('nx').style.setProperty('--n', Math.max(3, nm.length));
+  if (m === 'w') set('wtx', sc.x);
+  const lit = m === 'c' ? (n - sc.s >= SETTEI.sokudoLampByo * 1000 ? [0,1,2,3,4,5,6] : []) : m === 't' || m === 'r' ? [1, 2] : [];
+  lampEls.forEach((e, i) => e.className = lit.includes(i) ? 'on' : ''); gps.className = R && !done ? 'on' : '';
+  // 下の情報欄
+  set('day', `${D.getMonth() + 1}月${D.getDate()}日(${'日月火水木金土'[D.getDay()]}) ${S.name}${sim ? sim.fast ? ' 試運転・早送り' : ' 試運転' : ''}`);
+  set('clock', D.getHours() + ':' + pad(D.getMinutes()) + ':' + pad(D.getSeconds()));
+  const dl = P.T[atEnd ? L : nx] - n, over = R && !done && dl < 0, a = Math.abs(dl) / 1000;
+  set('left', done ? '' : (over ? '遅れ ' : 'あと ') + (a < 60 ? Math.floor(a) + '秒' : (over ? Math.floor(a / 60) : Math.ceil(a / 60)) + '分'));
+  $('info').classList.toggle('late', !!over);
+  set('cur', done ? '運転終了' : cur < 0 ? '開始前' : run ? '次まで待ち' : P.st[cur].name);
+  set('nxt', done || atEnd ? 'なし(終点)' : P.st[nx].name); set('nxtt', done || atEnd ? '' : hm(P.T[nx]));
+  set('loc', done ? (R.log[L] === undefined ? P.st[Math.max(0, cur)].name : P.st[L].name + ' を発車') : cur < 0 ? P.st[0].name + ' の手前' : run ? `${P.st[cur].name} → ${P.st[nx].name}` : P.st[cur].name + ' に停車中');
+
+  const lk = [key, cur, run, done, P.T[0], P.st.map(s => s.name + s.time)].join();
+  if (lk !== lineKey) {
+    lineKey = lk;
+    $('line').replaceChildren(...P.st.map((s, i) => {
+      const e = document.createElement('div'), a = document.createElement('span'), t = document.createElement('time');
+      a.textContent = s.name; t.textContent = s.time; e.append(a, t);
+      e.className = done || i < cur || (i === cur && run) ? 'done' : i === cur ? 'at' : R && run && i === nx ? 'go' : '';
+      return e;
+    }));
+  }
+  const warn = R && !done && lockNG, msg = warn ? '画面を維持できません・自動ロックを「なし」に' : '';
+  $('band').hidden = !msg; set('band', msg);
+
+  if (R) {
+    const d = R.diff, i = R.log.length - 1;
+    set('diffl', d === null ? '定刻との差' : `${P.st[i] ? P.st[i].name : ''} 定刻との差`);
+    set('diffv', d === null ? '―' : Math.abs(d) < 1000 ? '定刻' : span(d) + (d > 0 ? ' 遅れ' : ' 早い'));
+    $('diff').className = 'diff' + (d === null ? '' : d >= 1000 ? ' late' : ' ok');
+    const [t, s] = done ? ['はじめに戻る', '']
+      : atEnd || (run && nx === L) ? [P.st[L].name, run ? '定刻より早く出る' : '家を出るときにタップ']
+      : run ? [P.st[nx].name + 'を始める', '定刻より早く始める'] : [P.st[cur].name + ' 完了', '終わったらタップ'];
+    if ($('tap').dataset.k !== t + s) { $('tap').dataset.k = t + s; const e = document.createElement('small'); e.textContent = s; $('tap').replaceChildren(t, e); }
+    $('undo').disabled = !R.prev; $('undo').style.opacity = R.prev ? 1 : .45;
+  }
+}
+
+/* ---- 開始画面 ---- */
+function choose(k) {
+  key = k;
+  [...$('types').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.k === k));
+  const d = new Date(plan(k).T[0]), a = autoType(d);
+  set('auto', `${d.getMonth() + 1}月${d.getDate()}日の自動判定は「${SHUBETSU[a] ? SHUBETSU[a].name : ''}」です。`);
+  draw();
+}
+for (const k in SHUBETSU) {
+  const S = SHUBETSU[k], b = document.createElement('button'), s = document.createElement('span');
+  s.textContent = S.name; b.style.cssText = `background:${S.chi};color:${S.ji}`; if (S.shatai) s.style.transform = 'skewX(-14deg)'; b.dataset.k = k; b.append(s);
+  b.onclick = () => choose(k); $('types').append(b);
+  const o = document.createElement('option'); o.value = k; o.textContent = S.name; $('edType').append(o);
+}
+const fromHash = () => { const h = location.hash.slice(1); return Object.hasOwn(SHUBETSU, h) ? h : ''; };
+const firstKey = () => { const a = autoType(new Date(plan(Object.keys(SHUBETSU)[0]).T[0])); return fromHash() || (SHUBETSU[a] ? a : Object.keys(SHUBETSU)[0]); };
+addEventListener('hashchange', () => { if (!R && fromHash()) choose(fromHash()); });
+$('go').onclick = () => begin(false);
+$('trial').onclick = () => begin(true);
+$('tap').onclick = tap;
+$('band').onclick = () => { wakeAudio(); wake(); };
+$('undo').onclick = () => { if (R && R.prev) { Object.assign(R, R.prev, { prev: null }); hush(); $('say').textContent = 'ひとつ前に戻しました。'; draw(); } };
+$('bEnd').onclick = toStart;
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+
+/* ---- 音声確認 ---- */
+$('bTest').onclick = () => {
+  wakeAudio();
+  const P = R || plan(key), i = Math.min(1, P.st.length - 1), x = P.st[i].yomi || P.st[i].name;
+  const L = [['次は、' + x + '、停車', () => G.yokoku(x)], ['停車(チャイムと連呼)', G.teisha], ['所定停目・停車です', () => G.teimoku(i + 1)],
+    [cars(P) + '両停車', () => G.ryosu(cars(P))], ['速度確認', G.sokudo], ...Object.values(CHUI).map(c => [c.koto, () => G.chui(c)])];
+  $('testB').replaceChildren(...L.map(([t, f]) => { const b = document.createElement('button'); b.className = 'q'; b.textContent = t; b.onclick = () => { wakeAudio(); f(); }; return b; }));
+  set('testN', synth ? '' : 'この環境では読み上げが使えません。');
+  $('dTest').showModal();
+};
+$('dTest').addEventListener('close', hush);
+$('bList').onclick = () => {
+  const P = R || plan(key);
+  set('listT', SHUBETSU[key].name + 'の一覧');
+  $('listB').replaceChildren(...P.st.map((s, i) => {
+    const tr = document.createElement('tr'), d = R && R.log[i];
+    [s.time, s.name, d === undefined || d === null ? '' : Math.abs(d) < 1000 ? '定刻' : span(d) + (d > 0 ? ' 遅れ' : ' 早い')].forEach((t, j) => { const c = document.createElement('td'); c.textContent = t; if (j === 2 && d >= 1000) c.className = 'lateT'; tr.append(c); });
+    return tr;
+  }));
+  $('dList').showModal();
+};
+const fill = () => { $('edText').value = steps($('edType').value).map(s => s.time + ' ' + s.name).join('\n'); set('err', ''); set('edNote', R ? '運転中の変更は、次に開始したときから効きます。' : ''); };
+const openEdit = () => { $('edType').value = key; fill(); $('dMenu').showModal(); };
+$('bMenu').onclick = openEdit;
+$('edType').onchange = fill;
+$('edSave').onclick = () => {
+  const k = $('edType').value, old = steps(k), out = []; let p = -1;
+  const lines = $('edText').value.split('\n').map(x => x.trim()).filter(Boolean);
+  for (const l of lines) {
+    const m = l.normalize('NFKC').match(/^(\d{1,2}):(\d{2})\s*(.+)$/);
+    if (!m || +m[1] > 23 || +m[2] > 59) return set('err', `「${l}」が読めません。「7:35 洗顔」の形にしてください。`);
+    const t = m[1] * 60 + +m[2]; if (t <= p) return set('err', `「${l}」の時刻が、前の行より後になっていません。`); p = t;
+    const o = old.find(s => s.name === m[3]) || {};
+    out.push({ ...o, time: +m[1] + ':' + m[2], name: m[3] });
+  }
+  if (out.length < 2) return set('err', '2行以上書いてください。');
+  saved[k] = out; set('err', ''); set('edNote', store() ? '保存しました。' : 'この環境では保存できないため、閉じるまでの間だけ効きます。');
+  if (!R) choose(key);
+};
+$('edReset').onclick = () => { delete saved[$('edType').value]; store(); fill(); set('edNote', '元に戻しました。'); if (!R) choose(key); };
+
+choose(firstKey());
+setInterval(tick, 200);
+}
+</script>
+</body>
+</html>
