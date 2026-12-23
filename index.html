@@ -336,10 +336,12 @@ function pickVoice(g) { // { v: 声, p: 高さ, sub: 代わりの声か }
 if (synth) { loadVoices(); synth.onvoiceschanged = loadVoices; }
 let koeTmp = null; // 試聴のあいだだけの指定
 let unlocked = false;
+// 「ほかの音に重ねる」の指定。最初の音や声より必ず先に行う(後にすると、最初だけポッドキャストが止まるおそれがある)
+function kasaneru() { try { const a = navigator.audioSession; if (a && a.type !== SETTEI.otoShurui) a.type = SETTEI.otoShurui; } catch (e) {} }
 function wakeAudio() {
+  kasaneru();
   // iPhoneは、押した瞬間に一度話させておかないと、あとの読み上げが許されないことがある
   if (synth && !unlocked) { unlocked = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'ja-JP'; synth.speak(u); } catch (e) {} }
-  try { if (navigator.audioSession) navigator.audioSession.type = SETTEI.otoShurui; } catch (e) {}
   try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume().catch(() => {}); } catch (e) {}
 }
 function ring(k) {
@@ -758,6 +760,7 @@ fromLink();
 if (location.hash === '#menu') openAll();
 setInterval(tick, 200);
 }
+kasaneru(); // ページを開いた時点で指定しておく
 </script>
 </body>
 </html>
